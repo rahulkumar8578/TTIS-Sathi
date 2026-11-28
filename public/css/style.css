@@ -1797,10 +1797,10 @@ th, td { overflow-wrap: anywhere; }
   html { scroll-padding-top: 72px; }
   .topbar { position: relative; align-items: flex-start; }
   .brand { width: 100%; flex-basis: 100%; }
-  .nav, .nav-links, .topbar nav, .tabs, .portal-toolbar, .actions, .toolbar {
+  .nav, .nav-links, .tabs, .portal-toolbar, .actions, .toolbar {
     width: 100%; display: flex; flex-wrap: wrap; gap: 8px;
   }
-  .nav a, .nav button, .nav-links a, .topbar nav a { flex: 1 1 auto; text-align: center; }
+  .nav a, .nav button, .nav-links a { flex: 1 1 auto; text-align: center; }
   .section, .form-card, .card, .panel, .wrap { padding: 14px !important; }
   h1 { font-size: clamp(21px, 6vw, 30px); line-height: 1.2; }
   h2 { font-size: clamp(19px, 5vw, 26px); line-height: 1.25; }
@@ -3974,5 +3974,71 @@ body > footer {
         background-size: 100% 100% !important;
         background-position: center center !important;
         background-repeat: no-repeat !important;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* =========================================================
+   TTIS MOBILE NAVIGATION — HALF WIDTH RIGHT PANEL (FINAL)
+   ========================================================= */
+@media screen and (max-width: 650px) {
+    .topbar { position: relative !important; }
+    .topbar nav#nav {
+        position: fixed !important;
+        top: 78px !important;
+        right: 8px !important;
+        left: auto !important;
+        width: calc(50vw - 8px) !important;
+        max-width: 260px !important;
+        min-width: 0 !important;
+        height: auto !important;
+        max-height: calc(100vh - 95px) !important;
+        display: none !important;
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+        box-sizing: border-box !important;
+        padding: 10px !important;
+        margin: 0 !important;
+        gap: 8px !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        background: #111 !important;
+        border: 1px solid #00aa00 !important;
+        border-radius: 12px !important;
+        box-shadow: 0 10px 25px rgba(0,0,0,.5) !important;
+        z-index: 999999 !important;
+    }
+    .topbar nav#nav.open { display: flex !important; }
+    .topbar nav#nav a {
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        flex: 0 0 auto !important;
+        box-sizing: border-box !important;
+        padding: 11px 12px !important;
+        margin: 0 !important;
+        text-align: left !important;
+        font-size: 15px !important;
+        line-height: 1.35 !important;
+        white-space: normal !important;
+        border-radius: 8px !important;
     }
 }
