@@ -1458,6 +1458,398 @@ body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
   }
 }
 
+
+/* =========================================================
+   TTIS FINAL EXAM LAYOUT
+   Header + webcam + question navigator stay in the viewport.
+   Only the question content scrolls.
+   ========================================================= */
+@media (min-width: 0px) {
+  html.bcit-exam-active,
+  body.bcit-exam-active {
+    width:100% !important;
+    height:100% !important;
+    overflow:hidden !important;
+    overscroll-behavior:none !important;
+  }
+  body.bcit-exam-active {
+    position:fixed !important;
+    inset:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace {
+    position:fixed !important;
+    inset:0 !important;
+    z-index:999990 !important;
+    width:100vw !important;
+    height:100vh !important;
+    height:100dvh !important;
+    min-height:0 !important;
+    max-width:100vw !important;
+    margin:0 !important;
+    padding:0 !important;
+    overflow:hidden !important;
+    background:#f3f6fb !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-app {
+    position:relative !important;
+    display:grid !important;
+    grid-template-rows:auto minmax(0,1fr) !important;
+    width:100% !important;
+    height:100% !important;
+    min-height:0 !important;
+    max-height:100% !important;
+    overflow:hidden !important;
+    border:0 !important;
+    border-radius:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header {
+    position:relative !important;
+    inset:auto !important;
+    z-index:100 !important;
+    display:block !important;
+    flex:none !important;
+    width:100% !important;
+    min-width:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-layout {
+    position:relative !important;
+    inset:auto !important;
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) minmax(235px,282px) !important;
+    grid-template-rows:minmax(0,1fr) !important;
+    width:100% !important;
+    height:auto !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    max-height:none !important;
+    padding:10px !important;
+    gap:10px !important;
+    overflow:hidden !important;
+    align-items:stretch !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-main {
+    position:relative !important;
+    inset:auto !important;
+    display:flex !important;
+    flex-direction:column !important;
+    width:auto !important;
+    height:100% !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    overflow:hidden !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-section-label {
+    position:relative !important;
+    inset:auto !important;
+    flex:0 0 auto !important;
+    height:auto !important;
+    min-height:22px !important;
+    margin:0 0 7px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea {
+    position:relative !important;
+    inset:auto !important;
+    display:block !important;
+    flex:1 1 0 !important;
+    width:100% !important;
+    height:auto !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    max-height:none !important;
+    margin:0 !important;
+    padding:0 7px 14px 0 !important;
+    overflow-x:hidden !important;
+    overflow-y:auto !important;
+    -webkit-overflow-scrolling:touch !important;
+    overscroll-behavior-y:contain !important;
+    touch-action:pan-y !important;
+    scrollbar-gutter:stable;
+  }
+  body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea,
+  body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea * {
+    touch-action:pan-y !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls {
+    position:relative !important;
+    inset:auto !important;
+    display:flex !important;
+    flex:0 0 auto !important;
+    min-height:46px !important;
+    margin:7px 0 0 !important;
+    padding:7px 0 0 !important;
+    overflow:visible !important;
+    background:#f3f6fb !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+    position:relative !important;
+    inset:auto !important;
+    display:block !important;
+    align-self:stretch !important;
+    width:auto !important;
+    height:100% !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    max-height:none !important;
+    margin:0 !important;
+    overflow-x:hidden !important;
+    overflow-y:auto !important;
+    -webkit-overflow-scrolling:touch !important;
+    overscroll-behavior:contain !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section video {
+    display:block !important;
+    width:100% !important;
+    max-height:145px !important;
+    object-fit:cover !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+    max-height:min(42vh,360px) !important;
+    overflow-y:auto !important;
+    -webkit-overflow-scrolling:touch !important;
+    overscroll-behavior:contain !important;
+  }
+}
+
+/* Phones and portrait tablets: webcam + navigator form a fixed compact
+   strip between the fixed exam header and the independently scrolling paper. */
+@media (max-width:760px) {
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-topbar {
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important;
+    gap:5px 8px !important;
+    min-height:0 !important;
+    padding:6px 9px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-brand {
+    gap:7px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-brand-logo {
+    width:34px !important;
+    height:34px !important;
+    min-width:34px !important;
+    flex-basis:34px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-brand small,
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-brand strong {
+    font-size:10px !important;
+    line-height:1.15 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-center-title {
+    justify-content:flex-end !important;
+    gap:5px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-center-title .exam-symbol {
+    font-size:17px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-center-title strong {
+    font-size:12px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-center-title small {
+    font-size:9px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-student {
+    display:none !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-meta {
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important;
+    gap:3px 5px !important;
+    min-height:0 !important;
+    margin:0 5px 5px !important;
+    padding:5px !important;
+    border-radius:8px !important;
+    font-size:10px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-meta span {
+    min-width:0 !important;
+    padding:3px 4px !important;
+    border:0 !important;
+    font-size:10px !important;
+    line-height:1.2 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-timer {
+    min-width:0 !important;
+    gap:3px !important;
+    padding:3px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-timer small {
+    font-size:9px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header .bcit-exam-timer strong {
+    padding:2px 5px !important;
+    font-size:16px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-layout {
+    grid-template-columns:minmax(0,1fr) !important;
+    grid-template-rows:clamp(112px, min(27dvh,190px), 190px) minmax(0,1fr) !important;
+    gap:6px !important;
+    padding:6px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+    grid-column:1 !important;
+    grid-row:1 !important;
+    display:grid !important;
+    grid-template-columns:minmax(82px,25%) minmax(0,1fr) !important;
+    grid-template-rows:auto auto auto minmax(0,1fr) auto !important;
+    align-content:start !important;
+    width:100% !important;
+    height:100% !important;
+    min-height:0 !important;
+    max-height:none !important;
+    padding:5px !important;
+    overflow:hidden !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section {
+    grid-column:1 !important;
+    grid-row:1 / span 4 !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    margin:0 !important;
+    padding:4px !important;
+    overflow:hidden !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section > div:first-child {
+    margin-bottom:3px !important;
+    font-size:9px !important;
+    line-height:1.15 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section video {
+    width:100% !important;
+    min-height:38px !important;
+    max-height:clamp(42px,8dvh,68px) !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section #bcitExamCameraStatus,
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section > div:last-child {
+    margin-top:3px !important;
+    font-size:8px !important;
+    line-height:1.1 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar h4 {
+    grid-column:2 !important;
+    grid-row:1 !important;
+    margin:0 !important;
+    font-size:11px !important;
+    line-height:1.15 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > p {
+    grid-column:2 !important;
+    grid-row:2 !important;
+    margin:1px 0 2px !important;
+    font-size:8px !important;
+    line-height:1.1 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-legend {
+    grid-column:2 !important;
+    grid-row:3 !important;
+    display:flex !important;
+    flex-wrap:wrap !important;
+    gap:2px 5px !important;
+    margin:0 !important;
+    font-size:8px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+    grid-column:2 !important;
+    grid-row:4 !important;
+    display:grid !important;
+    grid-template-columns:repeat(8,minmax(0,1fr)) !important;
+    gap:2px !important;
+    min-height:0 !important;
+    max-height:100% !important;
+    padding:1px !important;
+    overflow-y:auto !important;
+    -webkit-overflow-scrolling:touch !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette button {
+    min-width:0 !important;
+    min-height:17px !important;
+    aspect-ratio:auto !important;
+    padding:1px !important;
+    font-size:9px !important;
+    line-height:1 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary {
+    grid-column:1 / -1 !important;
+    grid-row:5 !important;
+    display:flex !important;
+    gap:5px !important;
+    margin:2px 0 0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary > div {
+    flex:1 1 0 !important;
+    padding:2px 5px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary strong {
+    display:inline !important;
+    margin-right:3px !important;
+    font-size:10px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary small {
+    font-size:8px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-save-state {
+    display:none !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-main {
+    grid-column:1 !important;
+    grid-row:2 !important;
+    width:100% !important;
+    height:100% !important;
+    min-height:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-section-label {
+    min-height:18px !important;
+    margin-bottom:4px !important;
+    font-size:9px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea {
+    min-height:0 !important;
+    padding:0 2px 10px 0 !important;
+    touch-action:pan-y !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-question-card {
+    padding:11px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-question-text {
+    font-size:15px !important;
+    line-height:1.45 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-option {
+    min-height:44px !important;
+    gap:9px !important;
+    padding:8px 9px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-option-text {
+    font-size:13px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls {
+    flex-wrap:wrap !important;
+    gap:4px !important;
+    min-height:38px !important;
+    margin-top:4px !important;
+    padding-top:4px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls-group {
+    flex:1 1 auto !important;
+    gap:4px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls button {
+    min-height:34px !important;
+    padding:6px 8px !important;
+    font-size:11px !important;
+  }
+}
+@media (max-width:390px) {
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-layout {
+    grid-template-rows:clamp(108px, min(29dvh,178px), 178px) minmax(0,1fr) !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+    grid-template-columns:76px minmax(0,1fr) !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+    grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  }
+}
+
 </style>
 </head>
 
