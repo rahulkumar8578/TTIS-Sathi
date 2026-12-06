@@ -1201,6 +1201,263 @@ body.bcit-exam-active #onlineExamWorkspace .bcit-exam-result {
   }
 }
 
+
+
+/* FINAL EXAM VIEWPORT + TOUCH SCROLL + FULLSCREEN OVERRIDES
+   The exam header and navigator remain in place. The question area
+   is the main touch-scroll surface on phones, tablets and computers. */
+#onlineExamWorkspace:fullscreen {
+  width:100vw !important;
+  height:100vh !important;
+  height:100dvh !important;
+  max-width:100vw !important;
+  min-height:0 !important;
+  margin:0 !important;
+  padding:0 !important;
+  overflow:hidden !important;
+  background:#f3f6fb !important;
+}
+body.bcit-exam-active #onlineExamWorkspace {
+  position:fixed !important;
+  inset:0 !important;
+  z-index:999990 !important;
+  width:100vw !important;
+  height:100vh !important;
+  height:100dvh !important;
+  max-width:100vw !important;
+  min-height:0 !important;
+  margin:0 !important;
+  padding:0 !important;
+  overflow:hidden !important;
+  overscroll-behavior:none !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-app {
+  display:flex !important;
+  flex-direction:column !important;
+  position:relative !important;
+  width:100% !important;
+  height:100% !important;
+  max-height:100% !important;
+  min-height:0 !important;
+  overflow:hidden !important;
+  border:0 !important;
+  border-radius:0 !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sticky-header {
+  position:relative !important;
+  inset:auto !important;
+  z-index:100 !important;
+  flex:0 0 auto !important;
+  width:100% !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-layout {
+  position:relative !important;
+  inset:auto !important;
+  display:grid !important;
+  grid-template-columns:minmax(0,1fr) minmax(235px,282px) !important;
+  grid-template-rows:minmax(0,1fr) !important;
+  flex:1 1 auto !important;
+  width:100% !important;
+  height:auto !important;
+  min-height:0 !important;
+  max-height:none !important;
+  padding:12px !important;
+  gap:12px !important;
+  overflow:hidden !important;
+  align-items:stretch !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-main {
+  position:relative !important;
+  inset:auto !important;
+  display:flex !important;
+  flex-direction:column !important;
+  width:auto !important;
+  height:100% !important;
+  min-width:0 !important;
+  min-height:0 !important;
+  overflow:hidden !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-section-label {
+  position:relative !important;
+  inset:auto !important;
+  flex:0 0 auto !important;
+  min-height:24px !important;
+  height:auto !important;
+  margin:0 0 8px !important;
+}
+body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea {
+  position:relative !important;
+  inset:auto !important;
+  display:block !important;
+  flex:1 1 0 !important;
+  width:100% !important;
+  height:auto !important;
+  min-width:0 !important;
+  min-height:0 !important;
+  max-height:none !important;
+  margin:0 !important;
+  padding:0 6px 14px 0 !important;
+  overflow-x:hidden !important;
+  overflow-y:auto !important;
+  -webkit-overflow-scrolling:touch !important;
+  overscroll-behavior-y:contain !important;
+  touch-action:pan-y !important;
+  scrollbar-gutter:stable;
+}
+body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea,
+body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea * {
+  touch-action:pan-y !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls {
+  position:relative !important;
+  inset:auto !important;
+  display:flex !important;
+  flex:0 0 auto !important;
+  min-height:50px !important;
+  margin:8px 0 0 !important;
+  padding:8px 0 0 !important;
+  overflow:visible !important;
+  background:#f3f6fb !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+  position:relative !important;
+  inset:auto !important;
+  align-self:stretch !important;
+  width:auto !important;
+  height:100% !important;
+  min-width:0 !important;
+  min-height:0 !important;
+  max-height:none !important;
+  margin:0 !important;
+  overflow-x:hidden !important;
+  overflow-y:auto !important;
+  -webkit-overflow-scrolling:touch !important;
+  overscroll-behavior:contain !important;
+}
+body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+  max-height:min(42vh,360px) !important;
+  overflow-y:auto !important;
+  overscroll-behavior:contain !important;
+  -webkit-overflow-scrolling:touch !important;
+}
+@media (max-width:760px) {
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-layout {
+    grid-template-columns:minmax(0,1fr) !important;
+    grid-template-rows:minmax(0, min(31dvh,250px)) minmax(0,1fr) !important;
+    gap:7px !important;
+    padding:7px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+    grid-column:1 !important;
+    grid-row:1 !important;
+    display:grid !important;
+    grid-template-columns:minmax(88px,27%) minmax(0,1fr) !important;
+    grid-template-rows:auto auto auto minmax(0,1fr) auto auto !important;
+    align-content:start !important;
+    width:100% !important;
+    height:100% !important;
+    max-height:none !important;
+    min-height:0 !important;
+    padding:7px !important;
+    overflow:hidden !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section {
+    grid-column:1 !important;
+    grid-row:1 / span 4 !important;
+    min-width:0 !important;
+    min-height:0 !important;
+    margin:0 !important;
+    padding:5px !important;
+    overflow:hidden !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > section video {
+    width:100% !important;
+    max-height:clamp(48px,9dvh,82px) !important;
+    min-height:42px !important;
+    object-fit:cover !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar h4 {
+    grid-column:2 !important;
+    grid-row:1 !important;
+    margin:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar > p {
+    grid-column:2 !important;
+    grid-row:2 !important;
+    margin:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-legend {
+    grid-column:2 !important;
+    grid-row:3 !important;
+    display:flex !important;
+    flex-wrap:wrap !important;
+    gap:3px 7px !important;
+    margin:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+    grid-column:2 !important;
+    grid-row:4 !important;
+    grid-template-columns:repeat(8,minmax(0,1fr)) !important;
+    gap:3px !important;
+    min-height:0 !important;
+    max-height:100% !important;
+    overflow-y:auto !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette button {
+    min-height:20px !important;
+    aspect-ratio:auto !important;
+    padding:2px !important;
+    font-size:10px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary {
+    grid-column:1 / -1 !important;
+    grid-row:5 !important;
+    display:flex !important;
+    gap:6px !important;
+    margin:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-summary > div {
+    flex:1 1 0 !important;
+    padding:3px 6px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-save-state {
+    grid-column:1 / -1 !important;
+    grid-row:6 !important;
+    margin:0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-main {
+    grid-column:1 !important;
+    grid-row:2 !important;
+    min-height:0 !important;
+    height:100% !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace #onlineExamQuestionArea {
+    min-height:0 !important;
+    padding:0 2px 12px 0 !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-question-card {
+    padding:12px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls {
+    gap:5px !important;
+    margin-top:5px !important;
+    padding-top:5px !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-controls button {
+    min-height:36px !important;
+    padding:7px 9px !important;
+    font-size:12px !important;
+  }
+}
+@media (max-width:390px) {
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-sidebar {
+    grid-template-columns:82px minmax(0,1fr) !important;
+  }
+  body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
+    grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  }
+}
+
 </style>
 </head>
 
@@ -2118,13 +2375,26 @@ async function startOnlineExam(id) {
     if (launchButton) { launchButton.disabled = true; launchButton.dataset.originalText = launchButton.textContent; launchButton.textContent = 'Preparing Exam…'; }
     try {
         if (!window.confirm('This online exam requires webcam access and AI monitoring. If a restricted electronic device is detected in the camera view, your exam will be submitted automatically. Continue?')) return;
+
+        // Request fullscreen immediately while the Start Exam click is still active.
+        // Do not wait for camera permission or a network request before calling it.
+        let fullscreenPromise = Promise.resolve(false);
+        if (workspace && !document.fullscreenElement && typeof workspace.requestFullscreen === 'function') {
+            try {
+                fullscreenPromise = workspace.requestFullscreen()
+                    .then(() => true)
+                    .catch(fullscreenError => {
+                        console.warn('Fullscreen unavailable; using the full-viewport exam layout.', fullscreenError);
+                        return false;
+                    });
+            } catch (fullscreenError) {
+                console.warn('Fullscreen unavailable; using the full-viewport exam layout.', fullscreenError);
+            }
+        }
+
         if (launchButton) launchButton.textContent = 'Starting AI Camera…';
         await prepareExamProctoring();
-        // Fullscreen is requested from the user's click. If a browser blocks it,
-        // the exam still opens in its dedicated professional workspace.
-        if (workspace && !document.fullscreenElement && workspace.requestFullscreen) {
-            try { await workspace.requestFullscreen(); } catch (fullscreenError) { console.warn('Fullscreen unavailable; continuing in page view.'); }
-        }
+        await fullscreenPromise;
 
         const r = await fetch('/api/student/online-exams/' + id + '/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store'
@@ -2167,7 +2437,7 @@ async function startOnlineExam(id) {
         renderOnlineExam(activeExamQuestions, examEndsAt);
         startExamObjectDetection();
         persistExamAnswers().catch(() => setExamSaveState('Connection pending — answers are stored on this device.'));
-        workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        workspace.scrollIntoView({ behavior: 'instant', block: 'start' });
     } catch (e) {
         document.body.classList.remove('bcit-exam-active');
         document.documentElement.classList.remove('bcit-exam-active');
