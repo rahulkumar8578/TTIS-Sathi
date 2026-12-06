@@ -837,6 +837,35 @@ body>header #welcome{color:#637894!important}
   }
 }
 
+
+/* Mobile fix: keep every question number (including 10–50) on one line. */
+#onlineExamWorkspace .bcit-exam-palette {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: stretch;
+}
+#onlineExamWorkspace .bcit-exam-palette button {
+  display: grid !important;
+  place-items: center !important;
+  min-width: 0 !important;
+  width: 100% !important;
+  padding: 0 !important;
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  overflow-wrap: normal !important;
+  line-height: 1 !important;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 420px) {
+  #onlineExamWorkspace .bcit-exam-palette {
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    gap: 7px !important;
+  }
+  #onlineExamWorkspace .bcit-exam-palette button {
+    font-size: 12px !important;
+    aspect-ratio: 1 / 1;
+  }
+}
+
 </style>
 </head>
 
@@ -1623,12 +1652,139 @@ let activeOnlineExamMeta = {};
 let examEndsAt = null;
 let examSaveInFlight = false;
 let examSavePromise = Promise.resolve();
+let examCameraStream = null;
+let examDetectorModel = null;
+let examDetectionTimer = null;
+let examDetectionBusy = false;
+let examDeviceTriggered = false;
+
+function loadExamScript(src, scriptId) {
+    return new Promise((resolve, reject) => {
+        const ready = scriptId === 'ttis-tfjs-runtime' ? !!window.tf : !!window.cocoSsd;
+        if (ready) return resolve();
+        let existing = document.getElementById(scriptId);
+        if (existing && existing.dataset.failed === 'true') { existing.remove(); existing = null; }
+        if (existing && existing.dataset.loaded === 'true') return resolve();
+        if (existing) {
+            existing.addEventListener('load', resolve, { once: true });
+            existing.addEventListener('error', reject, { once: true });
+            return;
+        }
+        const script = document.createElement('script');
+        script.id = scriptId;
+        script.src = src;
+        script.async = true;
+        script.onload = () => { script.dataset.loaded = 'true'; resolve(); };
+        script.onerror = () => { script.dataset.failed = 'true'; reject(new Error('AI camera model could not be loaded. Check your internet connection and try again.')); };
+        document.head.appendChild(script);
+    });
+}
+
+async function prepareExamProctoring() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('This browser does not support webcam access. Please use an updated browser over HTTPS.');
+    }
+    try {
+        examCameraStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 20 } }
+        });
+        if (!examDetectorModel) {
+            await loadExamScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js', 'ttis-tfjs-runtime');
+            await loadExamScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js', 'ttis-coco-ssd-runtime');
+            examDetectorModel = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+        }
+    } catch (error) {
+        stopExamProctoring();
+        throw error;
+    }
+}
+
+function stopExamProctoring() {
+    if (examDetectionTimer) clearInterval(examDetectionTimer);
+    examDetectionTimer = null;
+    examDetectionBusy = false;
+    if (examCameraStream) examCameraStream.getTracks().forEach(track => track.stop());
+    examCameraStream = null;
+    const preview = document.getElementById('bcitExamCameraPreview');
+    if (preview) preview.srcObject = null;
+}
+
+function startExamObjectDetection() {
+    const preview = document.getElementById('bcitExamCameraPreview');
+    if (!preview || !examCameraStream || !examDetectorModel) return;
+    preview.srcObject = examCameraStream;
+    preview.play().catch(() => {});
+    const status = document.getElementById('bcitExamCameraStatus');
+    if (status) status.textContent = 'AI monitoring is active';
+    examDeviceTriggered = false;
+    if (examDetectionTimer) clearInterval(examDetectionTimer);
+    const restrictedClasses = new Set(['cell phone', 'laptop', 'tv', 'remote', 'keyboard', 'mouse']);
+    examDetectionTimer = setInterval(async () => {
+        if (examDetectionBusy || examDeviceTriggered || !activeOnlineExam || examSubmitting ||
+            document.visibilityState !== 'visible' || preview.readyState < 2) return;
+        examDetectionBusy = true;
+        try {
+            const predictions = await examDetectorModel.detect(preview, 10, 0.50);
+            const match = predictions.find(item => restrictedClasses.has(item.class) && item.score >= 0.50);
+            if (match) triggerDeviceAutoSubmit(match.class, match.score);
+        } catch (error) {
+            console.warn('TTIS AI object detection frame failed:', error);
+        } finally {
+            examDetectionBusy = false;
+        }
+    }, 220);
+}
+
+async function triggerDeviceAutoSubmit(deviceClass, confidence) {
+    if (!activeOnlineExam || examSubmitting || examDeviceTriggered) return;
+    examDeviceTriggered = true;
+    examSubmitting = true;
+    if (onlineExamTimer) clearInterval(onlineExamTimer);
+    if (examDetectionTimer) clearInterval(examDetectionTimer);
+    const status = document.getElementById('bcitExamCameraStatus');
+    if (status) status.textContent = 'Restricted device detected — submitting examination…';
+    const examId = activeOnlineExam;
+    const deviceSlug = String(deviceClass).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    try {
+        // Send the current answer snapshot together with the violation. The server
+        // saves it, logs the event and grades/submits atomically in one request.
+        const r = await fetch('/api/student/online-exams/' + examId + '/violation', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                violation_type: 'device_detected_' + deviceSlug,
+                confidence: Math.round(confidence * 100),
+                answers: Object.assign({}, activeExamAnswers)
+            }), keepalive: true
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || 'Automatic exam submission failed.');
+        sessionStorage.removeItem('bcit_exam_' + examId);
+        activeOnlineExam = null;
+        activeExamViolationPending = false;
+        examWasFullscreen = false;
+        stopExamProctoring();
+        showOnlineExamResult({
+            marks: j.marks, total_marks: j.total_marks, submitted_at: j.submitted_at, status: 'submitted'
+        }, true, 'device_detected');
+        loadOnlineExams();
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } catch (error) {
+        examSubmitting = false;
+        examDeviceTriggered = false;
+        msg(error.message || 'Could not submit the exam automatically. Please keep the camera active and contact the institute.');
+        startExamObjectDetection();
+    }
+}
 
 async function startOnlineExam(id) {
     const workspace = document.getElementById('onlineExamWorkspace');
     const launchButton = document.querySelector('button[onclick="startOnlineExam(' + Number(id) + ')"]');
     if (launchButton) { launchButton.disabled = true; launchButton.dataset.originalText = launchButton.textContent; launchButton.textContent = 'Preparing Exam…'; }
     try {
+        if (!window.confirm('This online exam requires webcam access and AI monitoring. If a restricted electronic device is detected in the camera view, your exam will be submitted automatically. Continue?')) return;
+        if (launchButton) launchButton.textContent = 'Starting AI Camera…';
+        await prepareExamProctoring();
         // Fullscreen is requested from the user's click. If a browser blocks it,
         // the exam still opens in its dedicated professional workspace.
         if (workspace && !document.fullscreenElement && workspace.requestFullscreen) {
@@ -1650,6 +1806,7 @@ async function startOnlineExam(id) {
         examSavePromise = Promise.resolve();
         examWasFullscreen = !!document.fullscreenElement;
         examWindowSwitchRecorded = false;
+        examDeviceTriggered = false;
 
         const qr = await fetch('/api/student/online-exams/' + id + '/questions', { cache: 'no-store' });
         const qj = await qr.json().catch(() => ({}));
@@ -1657,6 +1814,7 @@ async function startOnlineExam(id) {
 
         if (qj.attempt && qj.attempt.status === 'submitted') {
             activeOnlineExam = null;
+            stopExamProctoring();
             showOnlineExamResult(qj.attempt);
             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
             return;
@@ -1672,11 +1830,13 @@ async function startOnlineExam(id) {
         } catch (_) {}
         examEndsAt = qj.attempt.ends_at;
         renderOnlineExam(activeExamQuestions, examEndsAt);
+        startExamObjectDetection();
         persistExamAnswers().catch(() => setExamSaveState('Connection pending — answers are stored on this device.'));
         workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
         activeOnlineExam = null;
         examSubmitting = false;
+        stopExamProctoring();
         if (onlineExamTimer) clearInterval(onlineExamTimer);
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         msg(e.message || 'The examination could not be opened. Please try again.');
@@ -1712,7 +1872,7 @@ function renderOnlineExam(questions, endsAt) {
               '<div id="onlineExamQuestionArea"></div>' +
               '<div class="bcit-exam-controls"><div class="bcit-exam-controls-group"><button type="button" onclick="goToPreviousOnlineQuestion()" id="bcitExamPrevious">← Previous</button><button type="button" class="bcit-exam-primary" onclick="saveAndGoNextOnlineQuestion()" id="bcitExamNext">Save &amp; Next →</button></div><button type="button" class="bcit-exam-submit" onclick="confirmSubmitOnlineExam()">Submit Examination</button></div>' +
             '</main>' +
-            '<aside class="bcit-exam-sidebar"><h4>Question Navigator</h4><p>Select any question to review or change your response.</p>' +
+            '<aside class="bcit-exam-sidebar"><section style="margin:0 0 16px;padding:10px;border:1px solid #dce5f0;border-radius:12px;background:#f8fbff"><div style="font-weight:800;font-size:12px;margin-bottom:7px;color:#1d3557">AI Webcam Monitoring</div><video id="bcitExamCameraPreview" autoplay muted playsinline style="display:block;width:100%;max-height:150px;object-fit:cover;border-radius:8px;background:#111"></video><div id="bcitExamCameraStatus" role="status" style="font-size:11px;color:#26734d;font-weight:700;margin-top:7px">Connecting to AI camera…</div><div style="font-size:10px;color:#68788d;margin-top:4px">Restricted device detection is active during this exam.</div></section><h4>Question Navigator</h4><p>Select any question to review or change your response.</p>' +
               '<div class="bcit-exam-legend"><span><i class="bcit-exam-dot current"></i>Current</span><span><i class="bcit-exam-dot answered"></i>Answered</span><span><i class="bcit-exam-dot"></i>Not answered</span></div>' +
               '<div class="bcit-exam-palette" id="bcitExamPalette"></div>' +
               '<div class="bcit-exam-summary"><div><strong id="bcitExamAnswered">0</strong><small>Answered</small></div><div><strong id="bcitExamUnanswered">' + activeExamQuestions.length + '</strong><small>Unanswered</small></div></div>' +
@@ -1906,6 +2066,7 @@ async function submitOnlineExam(auto, reason = 'manual') {
         activeOnlineExam = null;
         activeExamViolationPending = false;
         examWasFullscreen = false;
+        stopExamProctoring();
         showOnlineExamResult({
             marks: j.marks,
             total_marks: j.total_marks,
@@ -1925,9 +2086,11 @@ async function submitOnlineExam(auto, reason = 'manual') {
 }
 
 function showOnlineExamResult(a, auto = false, reason = 'manual') {
-    const heading = reason === 'violation'
-        ? 'Exam automatically submitted due to a violation'
-        : auto
+    const heading = reason === 'device_detected'
+        ? 'Exam automatically submitted — restricted device detected'
+        : reason === 'violation'
+            ? 'Exam automatically submitted due to a violation'
+            : auto
             ? 'Time is over — test submitted automatically'
             : 'Test submitted successfully';
     const workspace = document.getElementById('onlineExamWorkspace');

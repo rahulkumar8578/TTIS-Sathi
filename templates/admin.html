@@ -837,6 +837,54 @@ main{padding:24px 3%!important}
     overflow-wrap: normal !important;
   }
 }
+
+/* Mobile fix: keep Student Management table labels and action text on one line. */
+#pt-students .tablebox {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+#pt-students .tablebox table {
+  width: 100%;
+  min-width: 820px;
+  table-layout: auto;
+}
+#pt-students .tablebox th,
+#pt-students .tablebox td {
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  vertical-align: middle;
+}
+#pt-students .tablebox td:last-child {
+  min-width: 300px;
+  white-space: nowrap !important;
+}
+#pt-students .tablebox td:last-child button {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  flex: 0 0 auto;
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  overflow-wrap: normal !important;
+  line-height: 1.2 !important;
+  padding: 9px 12px !important;
+  margin: 2px 3px 2px 0;
+}
+@media (max-width: 700px) {
+  #pt-students .tablebox table { min-width: 820px; }
+  #pt-students .tablebox td:last-child { min-width: 300px; }
+  #pt-students .tablebox td:last-child button { font-size: 13px !important; }
+  #pt-students .toolbar { min-width: 0; }
+  #pt-students .toolbar input { min-width: 0; width: 100%; }
+  #pt-students .toolbar button { width: 100%; }
+}
+
 </style>
   </head>
 
