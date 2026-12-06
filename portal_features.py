@@ -1195,13 +1195,20 @@ def _grade_online_attempt(c,exam_id,admission_id,answers):
 def record_online_exam_violation(exam_id):
     data = request.get_json(silent=True) or {}
     violation_type = str(data.get("violation_type") or "other").strip().lower()
+    device_violation = violation_type.startswith("device_detected_")
     allowed_types = {"fullscreen_exit", "tab_switch", "window_blur"}
-    if violation_type not in allowed_types:
+    if violation_type not in allowed_types and not (
+        device_violation and violation_type in {
+            "device_detected_cell_phone", "device_detected_laptop",
+            "device_detected_tv", "device_detected_remote",
+            "device_detected_keyboard", "device_detected_mouse"
+        }
+    ):
         return jsonify(error="Invalid exam violation type."), 400
 
     with db() as c:
         attempt = c.execute(
-            "SELECT id,status FROM online_exam_attempts WHERE exam_id=? AND admission_id=?",
+            "SELECT id,status,answers_json FROM online_exam_attempts WHERE exam_id=? AND admission_id=?",
             (exam_id, request.student["id"])
         ).fetchone()
         if not attempt:
@@ -1213,6 +1220,31 @@ def record_online_exam_violation(exam_id):
             "INSERT INTO online_exam_violations(attempt_id,exam_id,admission_id,violation_type,occurred_at) VALUES(?,?,?,?,?)",
             (attempt["id"], exam_id, request.student["id"], violation_type, occurred_at)
         )
+
+        # For an AI-detected restricted device, submit in this same server request.
+        # The browser may include its latest answer snapshot so the final selection
+        # is not lost while the normal autosave request is still in flight.
+        if device_violation:
+            supplied_answers = data.get("answers")
+            if isinstance(supplied_answers, dict):
+                valid_ids = {str(row["id"]) for row in c.execute(
+                    "SELECT id FROM online_exam_questions WHERE exam_id=?", (exam_id,)
+                ).fetchall()}
+                clean_answers = {}
+                for key, value in supplied_answers.items():
+                    if str(key) in valid_ids and str(value) in {"0", "1", "2", "3"}:
+                        clean_answers[str(key)] = int(value)
+                c.execute("UPDATE online_exam_attempts SET answers_json=? WHERE id=?",
+                          (json.dumps(clean_answers), attempt["id"]))
+            else:
+                clean_answers = json.loads(attempt["answers_json"] or "{}")
+            graded = _grade_online_attempt(c, exam_id, request.student["id"], clean_answers)
+            return jsonify(
+                message="Exam automatically submitted because a restricted electronic device was detected.",
+                status=graded["status"], marks=graded["marks"],
+                total_marks=graded["total_marks"], submitted_at=graded["submitted_at"],
+                violation_type=violation_type
+            )
     return jsonify(message="Exam violation recorded.")
 
 
