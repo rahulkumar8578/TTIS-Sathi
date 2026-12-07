@@ -2783,15 +2783,10 @@ async function startOnlineExam(id) {
             }
         }
 
-        // Wait for the already-requested fullscreen transition before showing
-        // the confirmation. If the student cancels, leave fullscreen cleanly.
+        // Keep the exam in the fullscreen session requested by the Start Exam
+        // click. Avoid a native confirm dialog here because it can interrupt
+        // fullscreen and consume the browser's user activation.
         await fullscreenPromise;
-        if (!window.confirm('This online exam requires webcam access and AI monitoring. If a restricted electronic device is detected in the camera view, your exam will be submitted automatically. Continue?')) {
-            if (document.fullscreenElement) {
-                await document.exitFullscreen().catch(() => {});
-            }
-            return;
-        }
 
         if (launchButton) launchButton.textContent = 'Starting AI Camera…';
         await prepareExamProctoring();
