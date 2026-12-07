@@ -2766,10 +2766,9 @@ async function startOnlineExam(id) {
     const launchButton = document.querySelector('button[onclick="startOnlineExam(' + Number(id) + ')"]');
     if (launchButton) { launchButton.disabled = true; launchButton.dataset.originalText = launchButton.textContent; launchButton.textContent = 'Preparing Exam…'; }
     try {
-        if (!window.confirm('This online exam requires webcam access and AI monitoring. If a restricted electronic device is detected in the camera view, your exam will be submitted automatically. Continue?')) return;
-
-        // Request fullscreen immediately while the Start Exam click is still active.
-        // Do not wait for camera permission or a network request before calling it.
+        // Start the fullscreen request synchronously from the Start Exam click.
+        // The confirmation dialog must not run before this request, because it can
+        // consume the browser's transient user activation.
         let fullscreenPromise = Promise.resolve(false);
         if (workspace && !document.fullscreenElement && typeof workspace.requestFullscreen === 'function') {
             try {
@@ -2784,9 +2783,18 @@ async function startOnlineExam(id) {
             }
         }
 
+        // Wait for the already-requested fullscreen transition before showing
+        // the confirmation. If the student cancels, leave fullscreen cleanly.
+        await fullscreenPromise;
+        if (!window.confirm('This online exam requires webcam access and AI monitoring. If a restricted electronic device is detected in the camera view, your exam will be submitted automatically. Continue?')) {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen().catch(() => {});
+            }
+            return;
+        }
+
         if (launchButton) launchButton.textContent = 'Starting AI Camera…';
         await prepareExamProctoring();
-        await fullscreenPromise;
 
         const r = await fetch('/api/student/online-exams/' + id + '/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store'
