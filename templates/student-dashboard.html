@@ -2783,13 +2783,16 @@ async function startOnlineExam(id) {
             }
         }
 
-        // Keep the exam in the fullscreen session requested by the Start Exam
-        // click. Avoid a native confirm dialog here because it can interrupt
-        // fullscreen and consume the browser's user activation.
-        await fullscreenPromise;
-
-        if (launchButton) launchButton.textContent = 'Starting AI Camera…';
-        await prepareExamProctoring();
+        // Start webcam permission immediately in the same click task as the
+        // fullscreen request. Do not await fullscreen before requesting camera:
+        // both browser actions should begin together from the Start Exam click.
+        // The browser may still require the student to press Allow for camera.
+        if (launchButton) launchButton.textContent = 'Starting Fullscreen + Camera…';
+        const cameraPromise = prepareExamProctoring();
+        const [fullscreenActive] = await Promise.all([
+            fullscreenPromise,
+            cameraPromise
+        ]);
 
         const r = await fetch('/api/student/online-exams/' + id + '/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store'
