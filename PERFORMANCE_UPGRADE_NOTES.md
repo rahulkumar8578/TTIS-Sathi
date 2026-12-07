@@ -1,23 +1,26 @@
-# TTIS Performance Upgrade Notes
+# TTIS Online Exam Proctoring — Current Implementation
 
-## Changes in this build
+## Added behaviour
+- The exam requests webcam and microphone permissions before starting.
+- The exam workspace must enter browser fullscreen; if fullscreen cannot be entered, the exam will not start.
+- COCO-SSD Lite runs locally in the browser and checks visible frames approximately every 100 ms when inference is ready.
+- The detector checks the supported COCO classes: `cell phone`, `laptop`, `tv`, `remote`, `keyboard`, and `mouse`.
+- Browser Speech Recognition (where supported) listens for finalized speech in alternating `en-IN` and `hi-IN` recognition sessions. If the transcript substantially matches any exam question, the attempt is submitted.
+- Device and matching-question voice events are sent to Flask. Flask records the violation, saves the current answer snapshot, grades the attempt and marks it submitted in one database request.
+- Camera and recognition resources are stopped when the exam ends.
 
-1. D1 REST requests use a process-wide urllib3 connection pool, reusing HTTPS/TLS connections instead of opening a fresh connection for every SQL request. Pool size is configurable with `D1_HTTP_POOL_SIZE` (default 16, safe range 2-64) and `D1_HTTP_NUM_POOLS` (default 4, safe range 1-16).
-2. R2 uses one cached boto3 S3 client per process/configuration, preserving the HTTP connection pool across uploads, downloads and deletes. Optional settings: `R2_HTTP_POOL_SIZE`, `R2_CONNECT_TIMEOUT`, `R2_READ_TIMEOUT`.
-3. Added non-unique indexes for common profile, payment, attendance-related portal, exam, material, assignment and submission lookups. These are additive and do not rewrite student records.
-4. Public static assets receive a one-hour browser cache. Private APIs, student data and payment responses are not made publicly cacheable.
-5. Added `Server-Timing` and `X-TTIS-Response-Time-Ms` response headers for diagnosing Flask-side response time in browser DevTools.
-6. Added a low-memory Gunicorn configuration: one worker and four threads, suitable as a cautious Render Free trial setting for I/O-bound requests.
+## Important model limitations
+This is a stronger browser-side monitoring implementation, **not a newly trained custom AI model**. The bundled COCO-SSD model was pretrained on COCO and has no dedicated classes for earbuds, earphones, headphones or cameras. It therefore cannot reliably detect those objects. A laptop/cell phone may also be missed because of angle, occlusion, lighting, image quality or device performance.
 
-## Deployment
+Reliable detection of earbuds, earphones and specific camera devices requires a custom object-detection model trained and validated on a properly licensed dataset containing those objects, plus deployment of that model with the application. No such trained model or dataset was included in the uploaded project, so it would be misleading to claim those devices are now reliably recognized.
 
-- Keep your current `.env` file and Render environment variables. This package intentionally excludes `.env`, `.venv`, runtime uploads and Python cache files.
-- On Render, set Start Command to: `gunicorn -c gunicorn.conf.py app:app`
-- Do not change D1/R2 credentials or database IDs.
-- First deploy to a test/staging service if available, then verify student login, admin login, admission, payment, receipt PDF, attendance, exams, uploads/downloads and AI Assistant.
+Browser Speech Recognition is not available in every browser/device and its accuracy depends on language, microphone, noise and browser service. It may miss speech or produce false matches. Audio is not saved by this code, but the browser's speech-recognition implementation may use the browser vendor's speech service; disclose this to students and obtain consent.
 
-## Important limits
+## Runtime requirements
+- HTTPS is required (localhost is suitable for development).
+- Students must allow webcam and microphone permissions.
+- TensorFlow.js and COCO-SSD load from jsDelivr on first use.
+- Fullscreen is controlled by the browser. Students can still use browser/OS controls to leave fullscreen; the page records and submits on detected exits, but browsers do not provide an unbreakable kiosk lock.
 
-- These changes reduce connection setup overhead and improve common indexed lookups; they do not remove the network round trip for each individual D1 `execute()` call.
-- Render Free has limited CPU/RAM and no horizontal autoscaling. This package does not guarantee 1,000 simultaneous active users. Capacity must be measured with staged load tests.
-- A live Cloudflare/Render benchmark could not be run from this editing environment because it does not have access to the user's private production credentials or deployment.
+## Before production
+Test with a test exam and student account on the exact target browsers/devices. Verify camera permission, microphone permission, fullscreen, supported device detections, spoken-question matching, answer persistence, automatic grading and violation records. Do not use this alone as proof of misconduct; review false positives and provide an appeal process.

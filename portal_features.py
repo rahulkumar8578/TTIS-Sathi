@@ -1196,14 +1196,17 @@ def record_online_exam_violation(exam_id):
     data = request.get_json(silent=True) or {}
     violation_type = str(data.get("violation_type") or "other").strip().lower()
     device_violation = violation_type.startswith("device_detected_")
+    voice_violation = violation_type == "voice_question_match"
+    automatic_submit_violation = device_violation or voice_violation
+    allowed_device_types = {
+        "device_detected_cell_phone", "device_detected_laptop",
+        "device_detected_tv", "device_detected_remote",
+        "device_detected_keyboard", "device_detected_mouse",
+        "device_detected_camera", "device_detected_earbuds",
+        "device_detected_earphones", "device_detected_headphones"
+    }
     allowed_types = {"fullscreen_exit", "tab_switch", "window_blur"}
-    if violation_type not in allowed_types and not (
-        device_violation and violation_type in {
-            "device_detected_cell_phone", "device_detected_laptop",
-            "device_detected_tv", "device_detected_remote",
-            "device_detected_keyboard", "device_detected_mouse"
-        }
-    ):
+    if violation_type not in allowed_types and violation_type != "voice_question_match" and violation_type not in allowed_device_types:
         return jsonify(error="Invalid exam violation type."), 400
 
     with db() as c:
@@ -1224,7 +1227,7 @@ def record_online_exam_violation(exam_id):
         # For an AI-detected restricted device, submit in this same server request.
         # The browser may include its latest answer snapshot so the final selection
         # is not lost while the normal autosave request is still in flight.
-        if device_violation:
+        if automatic_submit_violation:
             supplied_answers = data.get("answers")
             if isinstance(supplied_answers, dict):
                 valid_ids = {str(row["id"]) for row in c.execute(
@@ -1240,7 +1243,9 @@ def record_online_exam_violation(exam_id):
                 clean_answers = json.loads(attempt["answers_json"] or "{}")
             graded = _grade_online_attempt(c, exam_id, request.student["id"], clean_answers)
             return jsonify(
-                message="Exam automatically submitted because a restricted electronic device was detected.",
+                message=("Exam automatically submitted because matching exam-question speech was detected."
+                         if voice_violation else
+                         "Exam automatically submitted because a restricted electronic device was detected."),
                 status=graded["status"], marks=graded["marks"],
                 total_marks=graded["total_marks"], submitted_at=graded["submitted_at"],
                 violation_type=violation_type
