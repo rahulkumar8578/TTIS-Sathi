@@ -2644,6 +2644,8 @@ let examDeviceTriggered = false;
 let examVoiceRecognition = null;
 let examVoiceEnabled = false;
 let examVoiceRestartTimer = null;
+let examQuestionRefreshTimer = null;
+let examQuestionRefreshInFlight = false;
 let examVoiceTranscriptBuffer = '';
 let examVoiceLanguage = '';
 let examLaunchState = null;
@@ -2709,6 +2711,9 @@ function stopExamProctoring() {
     examVoiceTranscriptBuffer = '';
     if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
     examVoiceRestartTimer = null;
+    if (examQuestionRefreshTimer) clearInterval(examQuestionRefreshTimer);
+    examQuestionRefreshTimer = null;
+    examQuestionRefreshInFlight = false;
     if (examVoiceRecognition) {
         const oldRecognition = examVoiceRecognition;
         examVoiceRecognition = null;
@@ -2750,19 +2755,28 @@ function examQuestionSpeechMatches(transcript) {
 
     return activeExamQuestions.some(question => {
         const questionText = normalizeExamSpeech(question && question.question || '');
-        const questionTokens = questionText.split(' ').filter(word => word.length > 1 && !stopWords.has(word));
-        if (questionTokens.length < 2 || spokenTokens.length < 2) return false;
+        if (!questionText || questionText.length < 5) return false;
 
-        // Exact phrase check catches a complete question spoken in one result.
-        if (spokenText.includes(questionText) && questionText.length >= 8) return true;
+        // Full question or a long exact phrase is the strongest match.
+        if (spokenText.includes(questionText)) return true;
 
-        const matched = questionTokens.filter(word => spokenSet.has(word)).length;
-        const coverage = matched / questionTokens.length;
+        const questionTokens = questionText.split(' ')
+            .filter(word => word.length > 1 && !stopWords.has(word));
+        if (!questionTokens.length || !spokenTokens.length) return false;
 
-        // Short questions must match almost exactly to avoid accidental submissions.
-        if (questionTokens.length <= 3) return coverage >= 0.90;
-        // Allow speech recognition to miss or slightly alter a few words.
-        return matched >= 3 && coverage >= 0.62;
+        const uniqueQuestionTokens = Array.from(new Set(questionTokens));
+        const matched = uniqueQuestionTokens.filter(word => spokenSet.has(word)).length;
+        const coverage = matched / uniqueQuestionTokens.length;
+
+        // For short questions, require all meaningful words to avoid false positives.
+        if (uniqueQuestionTokens.length <= 3) {
+            return matched === uniqueQuestionTokens.length;
+        }
+
+        // Web Speech Recognition can omit or mis-hear words. Require at least
+        // three meaningful words and a majority of the question's key words.
+        const requiredMatches = Math.max(3, Math.ceil(uniqueQuestionTokens.length * 0.55));
+        return matched >= requiredMatches && coverage >= 0.55;
     });
 }
 
@@ -2770,6 +2784,41 @@ function currentExamVoiceLanguage() {
     const question = activeExamQuestions[activeExamQuestionIndex];
     const text = String(question && question.question || '');
     return /[\u0900-\u097F]/.test(text) ? 'hi-IN' : 'en-IN';
+}
+
+async function refreshActiveExamQuestionsForVoice() {
+    if (!examVoiceEnabled || !activeOnlineExam || examSubmitting || examQuestionRefreshInFlight) return;
+    examQuestionRefreshInFlight = true;
+    const examId = activeOnlineExam;
+    try {
+        const response = await fetch('/api/student/online-exams/' + examId + '/questions', {
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+        });
+        if (!response.ok || examId !== activeOnlineExam) return;
+        const payload = await response.json();
+        if (!Array.isArray(payload.questions) || !payload.questions.length) return;
+
+        // Admin-edited question text is refreshed without replacing the student's
+        // current answer map or disturbing the question currently on screen.
+        const previousSignature = activeExamQuestions.map(q => String(q.id) + ':' + String(q.question || '')).join('|');
+        const nextQuestions = payload.questions;
+        const nextSignature = nextQuestions.map(q => String(q.id) + ':' + String(q.question || '')).join('|');
+        if (previousSignature !== nextSignature) {
+            activeExamQuestions = nextQuestions;
+            activeExamQuestionIndex = Math.min(
+                activeExamQuestionIndex,
+                Math.max(0, activeExamQuestions.length - 1)
+            );
+            examVoiceTranscriptBuffer = '';
+            refreshExamVoiceLanguage();
+        }
+    } catch (error) {
+        // A temporary network failure must not stop the active microphone listener.
+        console.warn('TTIS live exam-question refresh failed:', error);
+    } finally {
+        examQuestionRefreshInFlight = false;
+    }
 }
 
 function startExamVoiceTracking() {
@@ -2783,6 +2832,9 @@ function startExamVoiceTracking() {
     examVoiceEnabled = true;
     examVoiceTranscriptBuffer = '';
     examVoiceLanguage = currentExamVoiceLanguage();
+    if (examQuestionRefreshTimer) clearInterval(examQuestionRefreshTimer);
+    refreshActiveExamQuestionsForVoice();
+    examQuestionRefreshTimer = setInterval(refreshActiveExamQuestionsForVoice, 7000);
 
     const startRecognition = () => {
         if (!examVoiceEnabled || !activeOnlineExam || examSubmitting || examVoiceRecognition) return;
