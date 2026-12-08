@@ -2644,6 +2644,8 @@ let examDeviceTriggered = false;
 let examVoiceRecognition = null;
 let examVoiceEnabled = false;
 let examVoiceRestartTimer = null;
+let examVoiceSessionTimer = null;
+let examVoiceLanguageIndex = 0;
 let examQuestionRefreshTimer = null;
 let examQuestionRefreshInFlight = false;
 let examVoiceTranscriptBuffer = '';
@@ -2711,6 +2713,8 @@ function stopExamProctoring() {
     examVoiceTranscriptBuffer = '';
     if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
     examVoiceRestartTimer = null;
+    if (examVoiceSessionTimer) clearTimeout(examVoiceSessionTimer);
+    examVoiceSessionTimer = null;
     if (examQuestionRefreshTimer) clearInterval(examQuestionRefreshTimer);
     examQuestionRefreshTimer = null;
     examQuestionRefreshInFlight = false;
@@ -2732,58 +2736,89 @@ function stopExamProctoring() {
 
 function normalizeExamSpeech(value) {
     return String(value || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLocaleLowerCase()
+        .normalize('NFC')
+        .toLocaleLowerCase('hi-IN')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
         .replace(/[^\p{L}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
 
+function examVoiceWordsMatch(a, b) {
+    if (a === b) return true;
+    // Allow a one-character speech-recognition error in longer words only.
+    if (a.length < 5 || b.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+    let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        const current = [i];
+        let rowMin = i;
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
+            rowMin = Math.min(rowMin, current[j]);
+        }
+        if (rowMin > 1) return false;
+        previous = current;
+    }
+    return previous[b.length] <= 1;
+}
+
 function examQuestionSpeechMatches(transcript) {
     const spokenText = normalizeExamSpeech(transcript);
-    if (!spokenText || !activeExamQuestions.length) return false;
+    if (!spokenText || !Array.isArray(activeExamQuestions) || !activeExamQuestions.length) return false;
 
     const stopWords = new Set([
         'the','a','an','is','are','was','were','what','which','who','whom','when','where','why','how',
         'of','to','in','on','for','and','or','with','by','from','explain','define','describe','write',
         'का','की','के','है','हैं','था','थी','थे','में','से','को','और','एक','क्या','कौन','कब','कहाँ',
-        'क्यों','कैसे','पर','द्वारा','बताइए','लिखिए','समझाइए','करें','कीजिए'
+        'क्यों','कैसे','पर','द्वारा','बताइए','लिखिए','समझाइए','करें','कीजिए','हैं'
     ]);
     const spokenTokens = spokenText.split(' ').filter(Boolean);
-    const spokenSet = new Set(spokenTokens);
+    if (!spokenTokens.length) return false;
 
     return activeExamQuestions.some(question => {
-        const questionText = normalizeExamSpeech(question && question.question || '');
-        if (!questionText || questionText.length < 5) return false;
-
-        // Full question or a long exact phrase is the strongest match.
+        const questionText = normalizeExamSpeech(question && (question.question || question.question_text || question.text) || '');
+        if (!questionText || questionText.length < 3) return false;
         if (spokenText.includes(questionText)) return true;
 
-        const questionTokens = questionText.split(' ')
-            .filter(word => word.length > 1 && !stopWords.has(word));
-        if (!questionTokens.length || !spokenTokens.length) return false;
-
+        const questionTokens = questionText.split(' ').filter(word => word.length > 1 && !stopWords.has(word));
         const uniqueQuestionTokens = Array.from(new Set(questionTokens));
-        const matched = uniqueQuestionTokens.filter(word => spokenSet.has(word)).length;
-        const coverage = matched / uniqueQuestionTokens.length;
+        // Single-keyword questions are too ambiguous to trigger on a lone word.
+        if (uniqueQuestionTokens.length < 2) return false;
 
-        // For short questions, require all meaningful words to avoid false positives.
-        if (uniqueQuestionTokens.length <= 3) {
-            return matched === uniqueQuestionTokens.length;
+        const requiredMatches = uniqueQuestionTokens.length <= 4
+            ? uniqueQuestionTokens.length
+            : uniqueQuestionTokens.length <= 7
+                ? Math.ceil(uniqueQuestionTokens.length * 0.80)
+                : Math.max(5, Math.ceil(uniqueQuestionTokens.length * 0.72));
+
+        // Compare only a local phrase-sized window so unrelated words spoken
+        // earlier in the exam cannot accumulate into a false match.
+        const minWindow = Math.max(2, uniqueQuestionTokens.length - 1);
+        const maxWindow = Math.min(spokenTokens.length, uniqueQuestionTokens.length + 3);
+        for (let windowSize = minWindow; windowSize <= maxWindow; windowSize++) {
+            for (let start = 0; start + windowSize <= spokenTokens.length; start++) {
+                const windowTokens = spokenTokens.slice(start, start + windowSize);
+                const used = new Set();
+                let matched = 0;
+                for (const qWord of uniqueQuestionTokens) {
+                    const found = windowTokens.findIndex((word, index) => !used.has(index) && examVoiceWordsMatch(qWord, word));
+                    if (found !== -1) {
+                        used.add(found);
+                        matched++;
+                    }
+                }
+                if (matched >= requiredMatches) return true;
+            }
         }
-
-        // Web Speech Recognition can omit or mis-hear words. Require at least
-        // three meaningful words and a majority of the question's key words.
-        const requiredMatches = Math.max(3, Math.ceil(uniqueQuestionTokens.length * 0.55));
-        return matched >= requiredMatches && coverage >= 0.55;
+        return false;
     });
 }
 
+// Web Speech API accepts one locale per recognition instance. Short alternating
+// sessions keep both Hindi and Indian English available during the exam.
 function currentExamVoiceLanguage() {
-    const question = activeExamQuestions[activeExamQuestionIndex];
-    const text = String(question && question.question || '');
-    return /[\u0900-\u097F]/.test(text) ? 'hi-IN' : 'en-IN';
+    return ['hi-IN', 'en-IN'][examVoiceLanguageIndex % 2];
 }
 
 async function refreshActiveExamQuestionsForVoice() {
@@ -2799,22 +2834,15 @@ async function refreshActiveExamQuestionsForVoice() {
         const payload = await response.json();
         if (!Array.isArray(payload.questions) || !payload.questions.length) return;
 
-        // Admin-edited question text is refreshed without replacing the student's
-        // current answer map or disturbing the question currently on screen.
-        const previousSignature = activeExamQuestions.map(q => String(q.id) + ':' + String(q.question || '')).join('|');
+        const previousSignature = activeExamQuestions.map(q => String(q.id) + ':' + String(q.question || q.question_text || q.text || '')).join('|');
         const nextQuestions = payload.questions;
-        const nextSignature = nextQuestions.map(q => String(q.id) + ':' + String(q.question || '')).join('|');
+        const nextSignature = nextQuestions.map(q => String(q.id) + ':' + String(q.question || q.question_text || q.text || '')).join('|');
         if (previousSignature !== nextSignature) {
             activeExamQuestions = nextQuestions;
-            activeExamQuestionIndex = Math.min(
-                activeExamQuestionIndex,
-                Math.max(0, activeExamQuestions.length - 1)
-            );
+            activeExamQuestionIndex = Math.min(activeExamQuestionIndex, Math.max(0, activeExamQuestions.length - 1));
             examVoiceTranscriptBuffer = '';
-            refreshExamVoiceLanguage();
         }
     } catch (error) {
-        // A temporary network failure must not stop the active microphone listener.
         console.warn('TTIS live exam-question refresh failed:', error);
     } finally {
         examQuestionRefreshInFlight = false;
@@ -2825,95 +2853,111 @@ function startExamVoiceTracking() {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const status = document.getElementById('bcitExamVoiceStatus');
     if (!Recognition) {
-        if (status) status.textContent = 'Voice tracking unavailable in this browser';
-        console.warn('TTIS voice tracking requires a browser with Web Speech API support (for example, current Chrome).');
+        if (status) status.textContent = 'Voice tracking unavailable — use the latest Google Chrome or Edge over HTTPS';
+        console.warn('TTIS voice tracking requires Web Speech API support.');
         return;
     }
+    if (!activeOnlineExam || examSubmitting) return;
+
     examVoiceEnabled = true;
     examVoiceTranscriptBuffer = '';
-    examVoiceLanguage = currentExamVoiceLanguage();
+    examVoiceLanguageIndex = 0;
     if (examQuestionRefreshTimer) clearInterval(examQuestionRefreshTimer);
     refreshActiveExamQuestionsForVoice();
-    examQuestionRefreshTimer = setInterval(refreshActiveExamQuestionsForVoice, 7000);
+    examQuestionRefreshTimer = setInterval(refreshActiveExamQuestionsForVoice, 4000);
 
     const startRecognition = () => {
         if (!examVoiceEnabled || !activeOnlineExam || examSubmitting || examVoiceRecognition) return;
+        const language = currentExamVoiceLanguage();
         const recognition = new Recognition();
         examVoiceRecognition = recognition;
-        recognition.lang = examVoiceLanguage || 'en-IN';
+        examVoiceLanguage = language;
+        recognition.lang = language;
         recognition.continuous = true;
         recognition.interimResults = true;
-        recognition.maxAlternatives = 3;
+        recognition.maxAlternatives = 5;
 
         recognition.onstart = () => {
-            if (status) status.textContent = 'AI voice tracking is active (' + recognition.lang + ')';
+            if (status) status.textContent = 'AI voice tracking active — Hindi + English (' + language + ')';
+            if (examVoiceSessionTimer) clearTimeout(examVoiceSessionTimer);
+            examVoiceSessionTimer = setTimeout(() => {
+                if (examVoiceRecognition === recognition && examVoiceEnabled) {
+                    try { recognition.stop(); } catch (_) {}
+                }
+            }, 8000);
         };
+
         recognition.onresult = event => {
             if (!examVoiceEnabled || !activeOnlineExam || examSubmitting) return;
-            let finalizedText = '';
-            // Check interim results too: waiting only for isFinal can miss speech
-            // when Chrome ends/restarts recognition or returns short fragments.
+            const finalParts = [];
             for (let i = event.resultIndex; i < event.results.length; i++) {
                 const result = event.results[i];
                 if (!result) continue;
-                const alternatives = Array.from(result).slice(0, 3);
+                const alternatives = Array.from(result).slice(0, 5);
                 for (const alternative of alternatives) {
                     const candidate = String(alternative && alternative.transcript || '').trim();
                     if (!candidate) continue;
-                    const combined = (examVoiceTranscriptBuffer + ' ' + candidate).slice(-1200);
-                    if (examQuestionSpeechMatches(combined)) {
+                    const combined = (examVoiceTranscriptBuffer + ' ' + candidate).trim().slice(-1400);
+                    if (examQuestionSpeechMatches(candidate) || examQuestionSpeechMatches(combined)) {
                         triggerExamAutoSubmit('voice_question_match', Number(alternative.confidence) || 0.90);
                         return;
                     }
                 }
-                if (result.isFinal && result[0] && result[0].transcript) {
-                    finalizedText += ' ' + result[0].transcript;
-                }
+                if (result.isFinal && result[0] && result[0].transcript) finalParts.push(result[0].transcript);
             }
-            if (finalizedText.trim()) {
-                examVoiceTranscriptBuffer = (examVoiceTranscriptBuffer + ' ' + finalizedText).slice(-1200);
+
+            if (finalParts.length) {
+                examVoiceTranscriptBuffer = (examVoiceTranscriptBuffer + ' ' + finalParts.join(' ')).trim().slice(-1400);
                 if (examQuestionSpeechMatches(examVoiceTranscriptBuffer)) {
                     triggerExamAutoSubmit('voice_question_match', 0.90);
                 }
             }
         };
+
         recognition.onerror = event => {
-            if (event && event.error && !['no-speech', 'aborted'].includes(event.error)) {
-                console.warn('TTIS voice recognition error:', event.error);
-                if (status) status.textContent = 'Voice tracking reconnecting…';
+            const error = event && event.error;
+            if (error && !['no-speech', 'aborted'].includes(error)) {
+                console.warn('TTIS voice recognition error:', error);
+                if (status) status.textContent = (error === 'not-allowed' || error === 'service-not-allowed' || error === 'audio-capture')
+                    ? 'Microphone access is blocked — allow microphone permission and restart the exam'
+                    : 'Voice tracking reconnecting — Hindi + English';
             }
         };
+
         recognition.onend = () => {
             if (examVoiceRecognition === recognition) examVoiceRecognition = null;
+            if (examVoiceSessionTimer) clearTimeout(examVoiceSessionTimer);
+            examVoiceSessionTimer = null;
             if (examVoiceEnabled && activeOnlineExam && !examSubmitting) {
+                examVoiceLanguageIndex = (examVoiceLanguageIndex + 1) % 2;
                 if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
                 examVoiceRestartTimer = setTimeout(() => {
                     examVoiceRestartTimer = null;
                     startRecognition();
-                }, 350);
+                }, 150);
             }
         };
-        try { recognition.start(); }
-        catch (error) {
+
+        try {
+            recognition.start();
+        } catch (error) {
             examVoiceRecognition = null;
             console.warn('TTIS voice recognition could not start:', error);
-            if (status) status.textContent = 'Allow microphone access for voice tracking';
+            if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
+            examVoiceRestartTimer = setTimeout(() => {
+                examVoiceRestartTimer = null;
+                if (examVoiceEnabled && activeOnlineExam && !examSubmitting) {
+                    examVoiceLanguageIndex = (examVoiceLanguageIndex + 1) % 2;
+                    startRecognition();
+                }
+            }, 700);
         }
     };
     startRecognition();
 }
 
 function refreshExamVoiceLanguage() {
-    if (!examVoiceEnabled || !activeOnlineExam) return;
-    const nextLanguage = currentExamVoiceLanguage();
-    examVoiceTranscriptBuffer = '';
-    if (nextLanguage === examVoiceLanguage) return;
-    examVoiceLanguage = nextLanguage;
-    if (examVoiceRecognition) {
-        const recognition = examVoiceRecognition;
-        examVoiceRecognition = null;
-        try { recognition.stop(); } catch (_) {}
-    }
+    if (examVoiceEnabled && activeOnlineExam) examVoiceTranscriptBuffer = '';
 }
 
 function startExamObjectDetection() {
@@ -2957,6 +3001,8 @@ async function triggerExamAutoSubmit(violationType, confidence) {
     }
     if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
     examVoiceRestartTimer = null;
+    if (examVoiceSessionTimer) clearTimeout(examVoiceSessionTimer);
+    examVoiceSessionTimer = null;
 
     const status = document.getElementById('bcitExamCameraStatus');
     const voiceStatus = document.getElementById('bcitExamVoiceStatus');
