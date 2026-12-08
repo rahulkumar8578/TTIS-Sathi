@@ -2650,6 +2650,10 @@ let examQuestionRefreshTimer = null;
 let examQuestionRefreshInFlight = false;
 let examVoiceTranscriptBuffer = '';
 let examVoiceLanguage = '';
+let examVoiceSemanticTimer = null;
+let examVoiceSemanticInFlight = false;
+let examVoiceSemanticLastCheckAt = 0;
+let examVoiceSemanticPendingText = '';
 let examLaunchState = null;
 
 function loadExamScript(src, scriptId) {
@@ -2711,6 +2715,9 @@ function stopExamProctoring() {
     examDetectionBusy = false;
     examVoiceEnabled = false;
     examVoiceTranscriptBuffer = '';
+    examVoiceSemanticPendingText = '';
+    if (examVoiceSemanticTimer) clearTimeout(examVoiceSemanticTimer);
+    examVoiceSemanticTimer = null;
     if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
     examVoiceRestartTimer = null;
     if (examVoiceSessionTimer) clearTimeout(examVoiceSessionTimer);
@@ -2849,6 +2856,59 @@ async function refreshActiveExamQuestionsForVoice() {
     }
 }
 
+function queueExamVoiceSemanticCheck(transcript) {
+    if (!examVoiceEnabled || !activeOnlineExam || examSubmitting) return;
+    const text = String(transcript || '').trim().slice(-1200);
+    if (text.length < 8) return;
+    examVoiceSemanticPendingText = text;
+    if (examVoiceSemanticTimer) clearTimeout(examVoiceSemanticTimer);
+    examVoiceSemanticTimer = setTimeout(runExamVoiceSemanticCheck, 300);
+}
+
+async function runExamVoiceSemanticCheck() {
+    examVoiceSemanticTimer = null;
+    if (!examVoiceEnabled || !activeOnlineExam || examSubmitting || !examVoiceSemanticPendingText) return;
+    if (examVoiceSemanticInFlight) {
+        examVoiceSemanticTimer = setTimeout(runExamVoiceSemanticCheck, 250);
+        return;
+    }
+    const wait = Math.max(0, 1400 - (Date.now() - examVoiceSemanticLastCheckAt));
+    if (wait > 0) {
+        examVoiceSemanticTimer = setTimeout(runExamVoiceSemanticCheck, wait);
+        return;
+    }
+
+    const examId = activeOnlineExam;
+    const transcript = examVoiceSemanticPendingText;
+    examVoiceSemanticPendingText = '';
+    examVoiceSemanticInFlight = true;
+    examVoiceSemanticLastCheckAt = Date.now();
+    try {
+        const response = await fetch('/api/student/online-exams/' + examId + '/voice-match', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ transcript: transcript }),
+            cache: 'no-store'
+        });
+        const result = await response.json().catch(() => ({}));
+        if (examId !== activeOnlineExam || !examVoiceEnabled || examSubmitting) return;
+        if (response.ok && result.matched === true) {
+            triggerExamAutoSubmit('voice_question_match', 1);
+            return;
+        }
+        if (!response.ok) {
+            console.warn('TTIS semantic voice matching unavailable:', result.error || response.status);
+        }
+    } catch (error) {
+        console.warn('TTIS semantic voice matching request failed:', error);
+    } finally {
+        examVoiceSemanticInFlight = false;
+        if (examVoiceSemanticPendingText && examVoiceEnabled && activeOnlineExam && !examSubmitting && !examVoiceSemanticTimer) {
+            examVoiceSemanticTimer = setTimeout(runExamVoiceSemanticCheck, 200);
+        }
+    }
+}
+
 function startExamVoiceTracking() {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const status = document.getElementById('bcitExamVoiceStatus');
@@ -2861,6 +2921,10 @@ function startExamVoiceTracking() {
 
     examVoiceEnabled = true;
     examVoiceTranscriptBuffer = '';
+    examVoiceSemanticPendingText = '';
+    examVoiceSemanticLastCheckAt = 0;
+    if (examVoiceSemanticTimer) clearTimeout(examVoiceSemanticTimer);
+    examVoiceSemanticTimer = null;
     examVoiceLanguageIndex = 0;
     if (examQuestionRefreshTimer) clearInterval(examQuestionRefreshTimer);
     refreshActiveExamQuestionsForVoice();
@@ -2907,9 +2971,13 @@ function startExamVoiceTracking() {
             }
 
             if (finalParts.length) {
-                examVoiceTranscriptBuffer = (examVoiceTranscriptBuffer + ' ' + finalParts.join(' ')).trim().slice(-1400);
+                examVoiceTranscriptBuffer = (examVoiceTranscriptBuffer + ' ' + finalParts.join(' ')).trim().slice(-1200);
                 if (examQuestionSpeechMatches(examVoiceTranscriptBuffer)) {
                     triggerExamAutoSubmit('voice_question_match', 0.90);
+                } else {
+                    // Gemini compares the meaning, so Hindi translations and Hinglish
+                    // paraphrases can match an English question as well.
+                    queueExamVoiceSemanticCheck(examVoiceTranscriptBuffer);
                 }
             }
         };
@@ -2993,6 +3061,9 @@ async function triggerExamAutoSubmit(violationType, confidence) {
     if (onlineExamTimer) clearInterval(onlineExamTimer);
     if (examDetectionTimer) clearInterval(examDetectionTimer);
     examVoiceEnabled = false;
+    examVoiceSemanticPendingText = '';
+    if (examVoiceSemanticTimer) clearTimeout(examVoiceSemanticTimer);
+    examVoiceSemanticTimer = null;
     if (examVoiceRecognition) {
         const recognition = examVoiceRecognition;
         examVoiceRecognition = null;
