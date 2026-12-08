@@ -2637,14 +2637,16 @@ let examEndsAt = null;
 let examSaveInFlight = false;
 let examSavePromise = Promise.resolve();
 let examCameraStream = null;
-let examMicPermissionStream = null;
-let examVoiceRecognition = null;
-let examVoiceRestartTimer = null;
-let examVoiceLanguage = 'en-IN';
 let examDetectorModel = null;
 let examDetectionTimer = null;
 let examDetectionBusy = false;
 let examDeviceTriggered = false;
+let examVoiceRecognition = null;
+let examVoiceEnabled = false;
+let examVoiceRestartTimer = null;
+let examVoiceTranscriptBuffer = '';
+let examVoiceLanguage = '';
+let examLaunchState = null;
 
 function loadExamScript(src, scriptId) {
     return new Promise((resolve, reject) => {
@@ -2670,22 +2672,24 @@ function loadExamScript(src, scriptId) {
 
 async function prepareExamProctoring() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('This browser does not support webcam access. Please use an updated browser over HTTPS.');
+        throw new Error('This browser does not support camera and microphone access. Please use an updated browser over HTTPS.');
+    }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+        throw new Error('AI Voice Tracking is not supported in this browser. Please use the latest Google Chrome over HTTPS.');
     }
     try {
-        examCameraStream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
-        });
-        // Request microphone permission before the exam begins. Web Speech API
-        // performs recognition locally in the browser where supported; no audio is stored here.
-        try {
-            examMicPermissionStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-            examMicPermissionStream.getTracks().forEach(track => track.stop());
-            examMicPermissionStream = null;
-        } catch (micError) {
-            throw new Error('Microphone permission is required for AI voice monitoring. Please allow microphone access and try again.');
+        // Permission sequence: camera first, then microphone for AI voice tracking.
+        if (!examCameraStream) {
+            examCameraStream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 20 } }
+            });
         }
+
+        const microphonePermissionStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        microphonePermissionStream.getTracks().forEach(track => track.stop());
+
         if (!examDetectorModel) {
             await loadExamScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js', 'ttis-tfjs-runtime');
             await loadExamScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js', 'ttis-coco-ssd-runtime');
@@ -2701,18 +2705,161 @@ function stopExamProctoring() {
     if (examDetectionTimer) clearInterval(examDetectionTimer);
     examDetectionTimer = null;
     examDetectionBusy = false;
+    examVoiceEnabled = false;
+    examVoiceTranscriptBuffer = '';
     if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
     examVoiceRestartTimer = null;
     if (examVoiceRecognition) {
-        try { examVoiceRecognition.onend = null; examVoiceRecognition.stop(); } catch (_) {}
+        const oldRecognition = examVoiceRecognition;
+        examVoiceRecognition = null;
+        oldRecognition.onend = null;
+        oldRecognition.onerror = null;
+        oldRecognition.onresult = null;
+        try { oldRecognition.stop(); } catch (_) {}
     }
-    examVoiceRecognition = null;
-    if (examMicPermissionStream) examMicPermissionStream.getTracks().forEach(track => track.stop());
-    examMicPermissionStream = null;
+    const voiceStatus = document.getElementById('bcitExamVoiceStatus');
+    if (voiceStatus) voiceStatus.textContent = 'AI voice tracking stopped';
     if (examCameraStream) examCameraStream.getTracks().forEach(track => track.stop());
     examCameraStream = null;
     const preview = document.getElementById('bcitExamCameraPreview');
     if (preview) preview.srcObject = null;
+}
+
+function normalizeExamSpeech(value) {
+    return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function examQuestionSpeechMatches(transcript) {
+    const spokenText = normalizeExamSpeech(transcript);
+    if (!spokenText || !activeExamQuestions.length) return false;
+    const stopWords = new Set([
+        'the','a','an','is','are','was','were','what','which','who','whom','when','where','why','how',
+        'of','to','in','on','for','and','or','with','by','from','explain','define','describe','write',
+        'का','की','के','है','हैं','था','थी','थे','में','से','को','और','एक','क्या','कौन','कब','कहाँ',
+        'क्यों','कैसे','पर','द्वारा','बताइए','लिखिए','समझाइए'
+    ]);
+
+    // Check every question in this exam, not only the currently selected one.
+    return activeExamQuestions.some(question => {
+        const questionText = normalizeExamSpeech(question && question.question || '');
+        const questionTokens = questionText.split(' ').filter(word => word.length > 1 && !stopWords.has(word));
+        const spokenTokens = spokenText.split(' ').filter(Boolean);
+        if (questionTokens.length < 2 || spokenTokens.length < 2) return false;
+
+        const spokenSet = new Set(spokenTokens);
+        const matched = questionTokens.filter(word => spokenSet.has(word)).length;
+        const coverage = matched / questionTokens.length;
+        if (coverage < (questionTokens.length <= 3 ? 0.80 : 0.72)) return false;
+
+        if (questionTokens.length >= 4) {
+            let adjacentMatch = false;
+            for (let i = 0; i < questionTokens.length - 1; i++) {
+                const pair = questionTokens[i] + ' ' + questionTokens[i + 1];
+                if (spokenText.includes(pair)) { adjacentMatch = true; break; }
+            }
+            if (!adjacentMatch) return false;
+        }
+        return true;
+    });
+}
+
+function currentExamVoiceLanguage() {
+    const question = activeExamQuestions[activeExamQuestionIndex];
+    const text = String(question && question.question || '');
+    return /[\u0900-\u097F]/.test(text) ? 'hi-IN' : 'en-IN';
+}
+
+function startExamVoiceTracking() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const status = document.getElementById('bcitExamVoiceStatus');
+    if (!Recognition) {
+        if (status) status.textContent = 'Voice tracking unavailable in this browser';
+        console.warn('TTIS voice tracking requires a browser with Web Speech API support (for example, current Chrome).');
+        return;
+    }
+    examVoiceEnabled = true;
+    examVoiceTranscriptBuffer = '';
+    examVoiceLanguage = currentExamVoiceLanguage();
+
+    const startRecognition = () => {
+        if (!examVoiceEnabled || !activeOnlineExam || examSubmitting || examVoiceRecognition) return;
+        const recognition = new Recognition();
+        examVoiceRecognition = recognition;
+        recognition.lang = examVoiceLanguage || 'en-IN';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 3;
+
+        recognition.onstart = () => {
+            if (status) status.textContent = 'AI voice tracking is active (' + recognition.lang + ')';
+        };
+        recognition.onresult = event => {
+            if (!examVoiceEnabled || !activeOnlineExam || examSubmitting) return;
+            let freshText = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const result = event.results[i];
+                if (!result || !result.isFinal) continue;
+                const alternatives = Array.from(result).slice(0, 3);
+                for (const alternative of alternatives) {
+                    const candidate = alternative && alternative.transcript || '';
+                    if (candidate && examQuestionSpeechMatches(examVoiceTranscriptBuffer + ' ' + candidate)) {
+                        triggerExamAutoSubmit('voice_question_match', 0.95);
+                        return;
+                    }
+                }
+                if (alternatives[0] && alternatives[0].transcript) {
+                    freshText += ' ' + alternatives[0].transcript;
+                }
+            }
+            if (!freshText.trim()) return;
+            examVoiceTranscriptBuffer = (examVoiceTranscriptBuffer + ' ' + freshText).slice(-700);
+            if (examQuestionSpeechMatches(examVoiceTranscriptBuffer)) {
+                triggerExamAutoSubmit('voice_question_match', 0.95);
+            }
+        };
+        recognition.onerror = event => {
+            if (event && event.error && !['no-speech', 'aborted'].includes(event.error)) {
+                console.warn('TTIS voice recognition error:', event.error);
+                if (status) status.textContent = 'Voice tracking reconnecting…';
+            }
+        };
+        recognition.onend = () => {
+            if (examVoiceRecognition === recognition) examVoiceRecognition = null;
+            if (examVoiceEnabled && activeOnlineExam && !examSubmitting) {
+                if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
+                examVoiceRestartTimer = setTimeout(() => {
+                    examVoiceRestartTimer = null;
+                    startRecognition();
+                }, 350);
+            }
+        };
+        try { recognition.start(); }
+        catch (error) {
+            examVoiceRecognition = null;
+            console.warn('TTIS voice recognition could not start:', error);
+            if (status) status.textContent = 'Allow microphone access for voice tracking';
+        }
+    };
+    startRecognition();
+}
+
+function refreshExamVoiceLanguage() {
+    if (!examVoiceEnabled || !activeOnlineExam) return;
+    const nextLanguage = currentExamVoiceLanguage();
+    examVoiceTranscriptBuffer = '';
+    if (nextLanguage === examVoiceLanguage) return;
+    examVoiceLanguage = nextLanguage;
+    if (examVoiceRecognition) {
+        const recognition = examVoiceRecognition;
+        examVoiceRecognition = null;
+        try { recognition.stop(); } catch (_) {}
+    }
 }
 
 function startExamObjectDetection() {
@@ -2721,137 +2868,59 @@ function startExamObjectDetection() {
     preview.srcObject = examCameraStream;
     preview.play().catch(() => {});
     const status = document.getElementById('bcitExamCameraStatus');
-    if (status) status.textContent = 'AI camera + voice monitoring active';
+    if (status) status.textContent = 'AI monitoring is active';
     examDeviceTriggered = false;
     if (examDetectionTimer) clearInterval(examDetectionTimer);
-
-    // COCO-SSD can identify common visible electronics; it is not trained to
-    // reliably classify tiny earbuds/earphones or every camera model.
-    const restrictedClasses = new Set([
-        'cell phone', 'laptop', 'tv', 'remote', 'keyboard', 'mouse'
-    ]);
-    let lastDetectionAt = 0;
-    const detectFrame = async () => {
-        if (!activeOnlineExam || examSubmitting || examDeviceTriggered ||
+    const restrictedClasses = new Set(['cell phone', 'laptop', 'tv', 'remote', 'keyboard', 'mouse']);
+    examDetectionTimer = setInterval(async () => {
+        if (examDetectionBusy || examDeviceTriggered || !activeOnlineExam || examSubmitting ||
             document.visibilityState !== 'visible' || preview.readyState < 2) return;
-        if (examDetectionBusy || performance.now() - lastDetectionAt < 90) return;
         examDetectionBusy = true;
-        lastDetectionAt = performance.now();
         try {
-            const predictions = await examDetectorModel.detect(preview, 20, 0.42);
-            const match = predictions.find(item =>
-                restrictedClasses.has(item.class) && item.score >= 0.42
-            );
-            if (match) triggerDeviceAutoSubmit(match.class, match.score, 'device');
+            const predictions = await examDetectorModel.detect(preview, 10, 0.50);
+            const match = predictions.find(item => restrictedClasses.has(item.class) && item.score >= 0.50);
+            if (match) triggerDeviceAutoSubmit(match.class, match.score);
         } catch (error) {
             console.warn('TTIS AI object detection frame failed:', error);
         } finally {
             examDetectionBusy = false;
         }
-    };
-    // A short interval keeps inference responsive without running overlapping frames.
-    examDetectionTimer = setInterval(detectFrame, 100);
+    }, 220);
 }
 
-function normalizeExamSpeech(value) {
-    return String(value || '')
-        .toLocaleLowerCase()
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9\u0900-\u097f\s]/gi, ' ')
-        .replace(/\s+/g, ' ').trim();
-}
-
-function spokenTextMatchesExamQuestion(transcript) {
-    const spoken = normalizeExamSpeech(transcript);
-    if (!spoken) return false;
-    const stopWords = new Set(['the','is','are','was','were','what','which','who','when','where','why','how','and','or','of','to','in','on','for','a','an','का','की','के','है','हैं','और','में','से','को']);
-    const spokenTokens = spoken.split(' ').filter(token => token.length > 1 && !stopWords.has(token));
-    if (spokenTokens.length < 4) return false;
-
-    return activeExamQuestions.some(question => {
-        const target = normalizeExamSpeech(question.question || '');
-        if (!target) return false;
-        if (spoken.includes(target) || target.includes(spoken)) return spokenTokens.length >= 4;
-        const targetTokens = [...new Set(target.split(' ').filter(token => token.length > 1 && !stopWords.has(token)))];
-        if (targetTokens.length < 4) return false;
-        const matched = targetTokens.filter(token => spokenTokens.includes(token)).length;
-        const overlap = matched / targetTokens.length;
-        return overlap >= 0.86 && matched >= 4;
-    });
-}
-
-function startExamVoiceTracking() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition || !activeOnlineExam) {
-        const status = document.getElementById('bcitExamCameraStatus');
-        if (status) status.textContent = 'AI camera active; voice recognition is not supported by this browser.';
-        return false;
-    }
-    if (examVoiceRecognition) {
-        try { examVoiceRecognition.stop(); } catch (_) {}
-    }
-    const recognition = new SpeechRecognition();
-    examVoiceRecognition = recognition;
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 3;
-    recognition.lang = examVoiceLanguage;
-    recognition.onresult = event => {
-        if (!activeOnlineExam || examSubmitting || examDeviceTriggered) return;
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            if (!event.results[i].isFinal) continue;
-            const alternatives = Array.from(event.results[i]).map(item => item.transcript || '');
-            const match = alternatives.find(text => spokenTextMatchesExamQuestion(text));
-            if (match) {
-                triggerDeviceAutoSubmit('voice_question_match', 0.99, 'voice');
-                break;
-            }
-        }
-    };
-    recognition.onerror = event => {
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            const status = document.getElementById('bcitExamCameraStatus');
-            if (status) status.textContent = 'Microphone recognition permission/service unavailable.';
-        }
-    };
-    recognition.onend = () => {
-        if (!activeOnlineExam || examSubmitting || examDeviceTriggered) return;
-        examVoiceRestartTimer = setTimeout(() => {
-            if (!activeOnlineExam || examSubmitting || examDeviceTriggered) return;
-            examVoiceLanguage = examVoiceLanguage === 'en-IN' ? 'hi-IN' : 'en-IN';
-            recognition.lang = examVoiceLanguage;
-            try { recognition.start(); } catch (_) {}
-        }, 180);
-    };
-    try {
-        recognition.start();
-        return true;
-    } catch (error) {
-        console.warn('TTIS voice recognition could not start:', error);
-        return false;
-    }
-}
-
-async function triggerDeviceAutoSubmit(deviceClass, confidence, detectionType = 'device') {
+async function triggerExamAutoSubmit(violationType, confidence) {
     if (!activeOnlineExam || examSubmitting || examDeviceTriggered) return;
     examDeviceTriggered = true;
     examSubmitting = true;
     if (onlineExamTimer) clearInterval(onlineExamTimer);
     if (examDetectionTimer) clearInterval(examDetectionTimer);
+    examVoiceEnabled = false;
+    if (examVoiceRecognition) {
+        const recognition = examVoiceRecognition;
+        examVoiceRecognition = null;
+        recognition.onend = null;
+        try { recognition.stop(); } catch (_) {}
+    }
+    if (examVoiceRestartTimer) clearTimeout(examVoiceRestartTimer);
+    examVoiceRestartTimer = null;
+
     const status = document.getElementById('bcitExamCameraStatus');
-    if (status) status.textContent = detectionType === 'voice' ? 'Question speech detected — submitting examination…' : 'Restricted device detected — submitting examination…';
+    const voiceStatus = document.getElementById('bcitExamVoiceStatus');
+    if (status) status.textContent = 'Exam violation detected — submitting examination…';
+    if (voiceStatus) voiceStatus.textContent = violationType === 'voice_question_match'
+        ? 'Question speech detected — submitting…' : 'Voice tracking stopped';
+
     const examId = activeOnlineExam;
-    const deviceSlug = String(deviceClass).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     try {
-        // Send the current answer snapshot together with the violation. The server
-        // saves it, logs the event and grades/submits atomically in one request.
         const r = await fetch('/api/student/online-exams/' + examId + '/violation', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                violation_type: detectionType === 'voice' ? 'voice_question_match' : 'device_detected_' + deviceSlug,
+                violation_type: violationType,
                 confidence: Math.round(confidence * 100),
                 answers: Object.assign({}, activeExamAnswers)
-            }), keepalive: true
+            }),
+            keepalive: true
         });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'Automatic exam submission failed.');
@@ -2862,47 +2931,84 @@ async function triggerDeviceAutoSubmit(deviceClass, confidence, detectionType = 
         stopExamProctoring();
         showOnlineExamResult({
             marks: j.marks, total_marks: j.total_marks, submitted_at: j.submitted_at, status: 'submitted'
-        }, true, detectionType === 'voice' ? 'voice_detected' : 'device_detected');
+        }, true, violationType === 'voice_question_match' ? 'voice_question_match' : 'device_detected');
         loadOnlineExams();
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } catch (error) {
         examSubmitting = false;
         examDeviceTriggered = false;
-        msg(error.message || 'Could not submit the exam automatically. Please keep the camera active and contact the institute.');
+        msg(error.message || 'Could not submit the exam automatically. Please keep AI monitoring active and contact the institute.');
+        if (activeOnlineExam) startExamVoiceTracking();
         startExamObjectDetection();
     }
+}
+
+function triggerDeviceAutoSubmit(deviceClass, confidence) {
+    const deviceSlug = String(deviceClass).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    triggerExamAutoSubmit('device_detected_' + deviceSlug, confidence);
 }
 
 async function startOnlineExam(id) {
     const workspace = document.getElementById('onlineExamWorkspace');
     const launchButton = document.querySelector('button[onclick="startOnlineExam(' + Number(id) + ')"]');
-    if (launchButton) { launchButton.disabled = true; launchButton.dataset.originalText = launchButton.textContent; launchButton.textContent = 'Preparing Exam…'; }
-    try {
-        if (!window.confirm('This online exam requires webcam and microphone access. Restricted visible devices or speech matching an exam question may automatically submit your exam. Continue?')) return;
+    if (!workspace) {
+        msg('Exam workspace could not be found. Please refresh and try again.');
+        return;
+    }
 
-        // Request fullscreen immediately while the Start Exam click is still active.
-        // Do not wait for camera permission or a network request before calling it.
-        let fullscreenPromise = Promise.resolve(false);
-        if (workspace && !document.fullscreenElement && typeof workspace.requestFullscreen === 'function') {
+    if (launchButton) {
+        launchButton.disabled = true;
+        if (!launchButton.dataset.originalText) launchButton.dataset.originalText = launchButton.textContent;
+    }
+
+    try {
+        // First click: request webcam, then microphone/voice tracking permissions.
+        if (!examLaunchState || Number(examLaunchState.id) !== Number(id) || examLaunchState.stage !== 'permissions-ready') {
+            if (!examLaunchState || Number(examLaunchState.id) !== Number(id)) {
+                examLaunchState = { id: Number(id), stage: 'requesting-permissions' };
+            }
+            if (launchButton) launchButton.textContent = 'Requesting AI Webcam Permission…';
+
+            await prepareExamProctoring();
+
+            examLaunchState = { id: Number(id), stage: 'permissions-ready' };
+            if (launchButton) {
+                launchButton.disabled = false;
+                launchButton.textContent = 'Enter Fullscreen & Start Exam';
+            }
+            const cameraStatus = document.getElementById('bcitExamCameraStatus');
+            const voiceStatus = document.getElementById('bcitExamVoiceStatus');
+            if (cameraStatus) cameraStatus.textContent = 'Webcam permission granted — AI camera ready';
+            if (voiceStatus) voiceStatus.textContent = 'Microphone permission granted — voice tracking ready';
+            msg('Camera and microphone permissions granted. Now click “Enter Fullscreen & Start Exam” to open the exam in fullscreen.');
+            return;
+        }
+
+        // Second click: request fullscreen synchronously within this click handler.
+        // Browsers require a fresh user gesture after asynchronous permission prompts.
+        if (!document.fullscreenElement) {
+            if (typeof workspace.requestFullscreen !== 'function') {
+                throw new Error('Fullscreen is not supported by this browser. Please use the latest Google Chrome.');
+            }
+            if (launchButton) launchButton.textContent = 'Opening Fullscreen…';
+            let fullscreenPromise;
             try {
-                fullscreenPromise = workspace.requestFullscreen()
-                    .then(() => true)
-                    .catch(fullscreenError => {
-                        console.warn('Fullscreen unavailable; using the full-viewport exam layout.', fullscreenError);
-                        return false;
-                    });
+                fullscreenPromise = workspace.requestFullscreen({ navigationUI: 'hide' });
             } catch (fullscreenError) {
-                console.warn('Fullscreen unavailable; using the full-viewport exam layout.', fullscreenError);
+                throw new Error('Fullscreen could not be opened. Please click “Enter Fullscreen & Start Exam” again and allow fullscreen.');
+            }
+            try {
+                await fullscreenPromise;
+            } catch (fullscreenError) {
+                throw new Error('Fullscreen permission was not granted. The exam has not started. Please click the fullscreen button again.');
             }
         }
 
-        if (launchButton) launchButton.textContent = 'Starting AI Camera…';
-        await prepareExamProctoring();
-        const fullscreenStarted = await fullscreenPromise;
-        if (!fullscreenStarted && !document.fullscreenElement) {
-            throw new Error('Fullscreen mode is required for this examination. Please use an updated Chrome or Edge browser and allow fullscreen.');
+        if (!document.fullscreenElement) {
+            throw new Error('The exam must be in fullscreen mode before it can start.');
         }
 
+        if (launchButton) launchButton.textContent = 'Starting Exam…';
         const r = await fetch('/api/student/online-exams/' + id + '/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store'
         });
@@ -2916,10 +3022,9 @@ async function startOnlineExam(id) {
         examSubmitting = false;
         examSaveInFlight = false;
         examSavePromise = Promise.resolve();
-        examWasFullscreen = !!document.fullscreenElement;
+        examWasFullscreen = true;
         examWindowSwitchRecorded = false;
         examDeviceTriggered = false;
-        examVoiceLanguage = 'en-IN';
 
         const qr = await fetch('/api/student/online-exams/' + id + '/questions', { cache: 'no-store' });
         const qj = await qr.json().catch(() => ({}));
@@ -2927,6 +3032,7 @@ async function startOnlineExam(id) {
 
         if (qj.attempt && qj.attempt.status === 'submitted') {
             activeOnlineExam = null;
+            examLaunchState = null;
             stopExamProctoring();
             showOnlineExamResult(qj.attempt);
             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -2942,22 +3048,34 @@ async function startOnlineExam(id) {
             activeExamAnswers = Object.assign({}, activeExamAnswers, localAnswers);
         } catch (_) {}
         examEndsAt = qj.attempt.ends_at;
+        examLaunchState = null;
         renderOnlineExam(activeExamQuestions, examEndsAt);
         startExamObjectDetection();
         startExamVoiceTracking();
         persistExamAnswers().catch(() => setExamSaveState('Connection pending — answers are stored on this device.'));
         workspace.scrollIntoView({ behavior: 'instant', block: 'start' });
     } catch (e) {
+        // If fullscreen alone failed, keep the granted streams and let the student retry
+        // with another direct click. Other failures reset proctoring and the launch stage.
+        if (examLaunchState && examLaunchState.stage === 'permissions-ready' && !activeOnlineExam) {
+            if (launchButton) {
+                launchButton.disabled = false;
+                launchButton.textContent = 'Enter Fullscreen & Start Exam';
+            }
+            msg(e.message || 'Fullscreen could not be opened. Please try again.');
+            return;
+        }
         document.body.classList.remove('bcit-exam-active');
         document.documentElement.classList.remove('bcit-exam-active');
         activeOnlineExam = null;
+        examLaunchState = null;
         examSubmitting = false;
         stopExamProctoring();
         if (onlineExamTimer) clearInterval(onlineExamTimer);
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         msg(e.message || 'The examination could not be opened. Please try again.');
     } finally {
-        if (launchButton && launchButton.isConnected) {
+        if (launchButton && launchButton.isConnected && (!examLaunchState || examLaunchState.stage !== 'permissions-ready')) {
             launchButton.disabled = false;
             launchButton.textContent = launchButton.dataset.originalText || 'Start Exam';
         }
@@ -2990,7 +3108,7 @@ function renderOnlineExam(questions, endsAt) {
               '<div id="onlineExamQuestionArea"></div>' +
               '<div class="bcit-exam-controls"><div class="bcit-exam-controls-group"><button type="button" onclick="goToPreviousOnlineQuestion()" id="bcitExamPrevious">← Previous</button><button type="button" class="bcit-exam-primary" onclick="saveAndGoNextOnlineQuestion()" id="bcitExamNext">Save &amp; Next →</button></div><button type="button" class="bcit-exam-submit" onclick="confirmSubmitOnlineExam()">Submit Examination</button></div>' +
             '</main>' +
-            '<aside class="bcit-exam-sidebar"><section style="margin:0 0 16px;padding:10px;border:1px solid #dce5f0;border-radius:12px;background:#f8fbff"><div style="font-weight:800;font-size:12px;margin-bottom:7px;color:#1d3557">AI Webcam Monitoring</div><video id="bcitExamCameraPreview" autoplay muted playsinline style="display:block;width:100%;max-height:150px;object-fit:cover;border-radius:8px;background:#111"></video><div id="bcitExamCameraStatus" role="status" style="font-size:11px;color:#26734d;font-weight:700;margin-top:7px">Connecting to AI camera…</div><div style="font-size:10px;color:#68788d;margin-top:4px">AI camera checks common visible electronics; voice monitoring checks spoken question matches.</div></section><h4>Question Navigator</h4><p>Select any question to review or change your response.</p>' +
+            '<aside class="bcit-exam-sidebar"><section style="margin:0 0 16px;padding:10px;border:1px solid #dce5f0;border-radius:12px;background:#f8fbff"><div style="font-weight:800;font-size:12px;margin-bottom:7px;color:#1d3557">AI Webcam Monitoring</div><video id="bcitExamCameraPreview" autoplay muted playsinline style="display:block;width:100%;max-height:150px;object-fit:cover;border-radius:8px;background:#111"></video><div id="bcitExamCameraStatus" role="status" style="font-size:11px;color:#26734d;font-weight:700;margin-top:7px">Connecting to AI camera…</div><div id="bcitExamVoiceStatus" role="status" style="font-size:11px;color:#26734d;font-weight:700;margin-top:5px">Starting AI voice tracking…</div><div style="font-size:10px;color:#68788d;margin-top:4px">AI camera and voice monitoring are active during this exam.</div></section><h4>Question Navigator</h4><p>Select any question to review or change your response.</p>' +
               '<div class="bcit-exam-legend"><span><i class="bcit-exam-dot current"></i>Current</span><span><i class="bcit-exam-dot answered"></i>Answered</span><span><i class="bcit-exam-dot"></i>Not answered</span></div>' +
               '<div class="bcit-exam-palette" id="bcitExamPalette"></div>' +
               '<div class="bcit-exam-summary"><div><strong id="bcitExamAnswered">0</strong><small>Answered</small></div><div><strong id="bcitExamUnanswered">' + activeExamQuestions.length + '</strong><small>Unanswered</small></div></div>' +
@@ -3044,6 +3162,7 @@ function renderCurrentOnlineQuestion() {
     const progress = document.getElementById('bcitExamProgressText');
     if (progress) progress.textContent = 'Question ' + (activeExamQuestionIndex + 1) + ' of ' + activeExamQuestions.length;
     renderExamPalette();
+    refreshExamVoiceLanguage();
 }
 
 function renderExamPalette() {
@@ -3212,11 +3331,11 @@ async function submitOnlineExam(auto, reason = 'manual') {
 function showOnlineExamResult(a, auto = false, reason = 'manual') {
     document.body.classList.remove('bcit-exam-active');
         document.documentElement.classList.remove('bcit-exam-active');
-    const heading = reason === 'device_detected'
+    const heading = reason === 'voice_question_match'
+        ? 'Exam automatically submitted — matching question speech detected'
+        : reason === 'device_detected'
         ? 'Exam automatically submitted — restricted device detected'
-        : reason === 'voice_detected'
-            ? 'Exam automatically submitted — matching question speech detected'
-            : reason === 'violation'
+        : reason === 'violation'
             ? 'Exam automatically submitted due to a violation'
             : auto
             ? 'Time is over — test submitted automatically'
