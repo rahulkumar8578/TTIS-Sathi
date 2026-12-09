@@ -915,6 +915,10 @@ def student_fee_qr():
     uri="upi://pay?"+urllib.parse.urlencode({"pa":upi,"pn":"Technical Training Institute Sathi","am":f"{amount:.2f}","cu":"INR","tn":f"TTIS Fee Student {request.student['id']}"})
     q=qrcode.QRCode(box_size=8,border=3);q.add_data(uri);q.make(fit=True);im=q.make_image(fill_color="black",back_color="white")
     b=BytesIO();im.save(b,format="PNG");b.seek(0)
+    # Bind the generated QR to this logged-in student and exact amount.
+    # The payment endpoint requires this short-lived server-signed session state.
+    session["student_fee_qr"]={"student_id":int(request.student["id"]),"amount":amount,"expires_at":int(time.time())+15*60}
+    session.modified=True
     return send_file(b,mimetype="image/png",max_age=0)
 
 @portal.post("/api/student/fees/pay")
@@ -932,6 +936,17 @@ def student_fee_pay():
         dt=parsed_dt.date().isoformat(); payment_datetime=parsed_dt.strftime("%Y-%m-%d %H:%M:%S")
     except: return jsonify(error="Enter the actual payment date and time."),400
     if amount<=0 or not reference:return jsonify(error="Amount and UPI reference are required."),400
+    qr_session=session.get("student_fee_qr") or {}
+    if (int(qr_session.get("student_id",0) or 0)!=int(request.student["id"])
+        or int(qr_session.get("amount",0) or 0)!=amount
+        or int(qr_session.get("expires_at",0) or 0)<int(time.time())):
+        return jsonify(error="Please generate a fresh QR Code for this exact amount before submitting payment."),400
+    proof_file=request.files.get("proof")
+    if not proof_file or not proof_file.filename:
+        return jsonify(error="Payment proof photo is required."),400
+    ext=Path(secure_filename(proof_file.filename)).suffix.lower()
+    if ext not in {".jpg",".jpeg",".png",".webp"}:
+        return jsonify(error="Upload JPG, PNG or WEBP payment proof photo only."),400
     token=secrets.token_urlsafe(32)
     proof=None
     try:
@@ -941,8 +956,10 @@ def student_fee_pay():
             waiting=c.execute("SELECT 1 FROM fee_payments WHERE admission_id=? AND status='pending' LIMIT 1",(request.student["id"],)).fetchone()
             if waiting:return jsonify(error="You already have a UPI payment awaiting verification."),409
             if amount>total-paid:return jsonify(error="Payment exceeds pending balance."),400
-            if request.files.get("proof"):
-                proof=save_upload(request.files.get("proof"),{".jpg",".jpeg",".png",".webp",".pdf"})
+            try:
+                proof=save_upload(proof_file,{".jpg",".jpeg",".png",".webp"},max_bytes=5*1024*1024)
+            except ValueError as exc:
+                return jsonify(error=str(exc)),400
             c.execute("INSERT INTO fee_payments(admission_id,amount,mode,status,reference,payment_date,receipt_token,proof_file,payment_datetime) VALUES(?,?,'upi','pending',?,?,?,?,?)",(request.student["id"],amount,reference,dt,token,proof,payment_datetime))
     except sqlite3.IntegrityError:
         if proof:delete_portal_file(proof)
@@ -950,6 +967,7 @@ def student_fee_pay():
     except Exception:
         if proof:delete_portal_file(proof)
         raise
+    session.pop("student_fee_qr",None)
     return jsonify(message="Payment submitted. Admin will manually verify the UTR/proof; fee balance updates only after verification."),201
 
 @portal.get("/api/admin/portal/payments")

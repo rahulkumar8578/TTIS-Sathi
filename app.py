@@ -597,6 +597,66 @@ def create_admission():
 # Admission payment status and verification
 # ---------------------------------------------------------------------------
 
+def _sync_admission_fee_payment(conn, admission_id, payment_status):
+    """Synchronize the admission ₹500 payment with the student fee history."""
+    admission = conn.execute(
+        """SELECT id, admission_fee, payment_reference, admission_date,
+                  payment_datetime
+           FROM admissions WHERE id = ?""",
+        (admission_id,),
+    ).fetchone()
+    if not admission:
+        return
+
+    reference = str(admission["payment_reference"] or "").strip()
+    payment = None
+    if reference:
+        payment = conn.execute(
+            """SELECT id FROM fee_payments
+               WHERE admission_id = ? AND LOWER(mode) = 'upi'
+                 AND reference = ?
+               ORDER BY id DESC LIMIT 1""",
+            (admission_id, reference),
+        ).fetchone()
+
+    # Older records may have an empty/different reference. In that case, use
+    # the latest pending ₹500 UPI admission-fee row for this admission only.
+    if not payment:
+        payment = conn.execute(
+            """SELECT id FROM fee_payments
+               WHERE admission_id = ? AND LOWER(mode) = 'upi'
+                 AND amount = 500 AND status = 'pending'
+               ORDER BY id DESC LIMIT 1""",
+            (admission_id,),
+        ).fetchone()
+
+    verified_at = (
+        datetime.utcnow().isoformat() if payment_status == "verified" else None
+    )
+    if payment:
+        conn.execute(
+            """UPDATE fee_payments SET status = ?, verified_at = ?
+               WHERE id = ?""",
+            (payment_status, verified_at, payment["id"]),
+        )
+    else:
+        # Compatibility for an older admission that has no fee-history row.
+        conn.execute(
+            """INSERT INTO fee_payments
+               (admission_id, amount, mode, status, reference, payment_date,
+                payment_datetime, receipt_token, verified_at)
+               VALUES (?, 500, 'upi', ?, ?, ?, ?, ?, ?)""",
+            (
+                admission_id,
+                payment_status,
+                reference or None,
+                admission["admission_date"] or date.today().isoformat(),
+                admission["payment_datetime"],
+                secrets.token_urlsafe(32),
+                verified_at,
+            ),
+        )
+
 @app.get("/api/admissions/payment-status/<status_token>")
 def admission_payment_status(status_token):
     with get_db() as conn:
@@ -641,6 +701,8 @@ def verify_admission_payment(admission_id):
 
         if not row:
             return jsonify(error="Admission application not found."), 404
+
+        _sync_admission_fee_payment(conn, admission_id, "verified")
 
         conn.execute(
             """
@@ -697,6 +759,7 @@ def update_admission_payment_status(admission_id):
         if not row:
             return jsonify(error="Admission application not found."), 404
 
+        _sync_admission_fee_payment(conn, admission_id, requested_status)
         token = row["receipt_token"]
 
         if stored_status == "paid" and not token:

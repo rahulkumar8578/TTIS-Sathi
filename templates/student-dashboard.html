@@ -1921,10 +1921,10 @@ body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
 
         <label>
             Amount (₹)
-            <input id="payAmount" type="number" min="1">
+            <input id="payAmount" type="number" min="1" step="1" required oninput="resetFeeQR()">
         </label>
 
-        <button onclick="showQR()">Generate UPI QR</button>
+        <button id="generateFeeQRButton" type="button" onclick="showQR()">Generate QR Code</button>
 
         <div id="qrbox"></div>
 
@@ -1932,20 +1932,20 @@ body.bcit-exam-active #onlineExamWorkspace .bcit-exam-palette {
 
             <label>
                 UPI UTR / Transaction ID
-                <input id="utr" placeholder="Enter 12-digit UTR / transaction reference" required>
+                <input id="utr" placeholder="Enter UTR / transaction reference" required oninput="updateFeeSubmitState()">
             </label>
 
             <label>
                 Actual Payment Date &amp; Time
-                <input id="paymentDateTime" type="datetime-local" required>
+                <input id="paymentDateTime" type="datetime-local" required onchange="updateFeeSubmitState()">
             </label>
 
             <label>
-                Payment Screenshot / Receipt (optional)
-                <input id="proof" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf">
+                Payment Proof Photo / Screenshot (required)
+                <input id="proof" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required onchange="updateFeeSubmitState()">
             </label>
 
-            <button onclick="submitPayment()">Submit for Admin Verification</button>
+            <button id="submitFeePaymentButton" type="button" onclick="submitPayment()" disabled>Submit Payment</button>
         </div>
 
         <p class="muted">
@@ -2482,61 +2482,98 @@ async function refreshLearningContent() {
     }
 }
 
-async function showQR() {
-    const amount = Number(document.getElementById('payAmount').value);
+let feeQrGeneratedAmount = null;
+let feeQrObjectUrl = null;
 
-    if (!amount || amount > data.pending_fee) {
-        msg('Enter an amount within your pending balance.');
-        return;
-    }
-
-    const r = await fetch('/api/student/fees/qr?amount=' + amount);
-
-    if (!r.ok) {
-        const j = await r.json();
-        msg(j.error || 'QR unavailable');
-        return;
-    }
-
-    const blob = await r.blob();
-
-    document.getElementById('qrbox').innerHTML =
-        '<p>Scan this QR to pay ' + money(amount) +
-        '. Verify your transaction in your UPI app before submitting the UTR.</p>' +
-        '<img width="220" alt="UPI QR" src="' +
-        URL.createObjectURL(blob) + '">';
+function resetFeeQR() {
+    feeQrGeneratedAmount = null;
+    if (feeQrObjectUrl) URL.revokeObjectURL(feeQrObjectUrl);
+    feeQrObjectUrl = null;
+    document.getElementById('qrbox').innerHTML = '';
+    updateFeeSubmitState();
 }
 
-async function submitPayment() {
+function updateFeeSubmitState() {
     const amount = Number(document.getElementById('payAmount').value);
     const reference = document.getElementById('utr').value.trim();
     const paymentDateTime = document.getElementById('paymentDateTime').value;
+    const proof = document.getElementById('proof').files[0];
+    const validPhoto = !!proof && ['image/jpeg', 'image/png', 'image/webp'].includes(proof.type) && proof.size <= 5 * 1024 * 1024;
+    const qrReady = feeQrGeneratedAmount !== null && amount === feeQrGeneratedAmount;
+    document.getElementById('submitFeePaymentButton').disabled = !(qrReady && amount > 0 && amount <= Number(data?.pending_fee || 0) && reference && paymentDateTime && validPhoto);
+}
 
-    if (!paymentDateTime) {
-        msg('Please enter actual payment date and time.');
+async function showQR() {
+    const amount = Number(document.getElementById('payAmount').value);
+    resetFeeQR();
+
+    if (!Number.isInteger(amount) || amount <= 0 || amount > Number(data?.pending_fee || 0)) {
+        msg('Enter a valid amount within your pending balance.');
         return;
     }
 
-    const fd = new FormData();
+    const button = document.getElementById('generateFeeQRButton');
+    button.disabled = true;
+    try {
+        const r = await fetch('/api/student/fees/qr?amount=' + encodeURIComponent(amount), {credentials: 'same-origin', cache: 'no-store'});
+        if (!r.ok) {
+            const j = await r.json();
+            msg(j.error || 'QR unavailable');
+            return;
+        }
 
+        const blob = await r.blob();
+        feeQrObjectUrl = URL.createObjectURL(blob);
+        feeQrGeneratedAmount = amount;
+        document.getElementById('qrbox').innerHTML =
+            '<p>Scan this QR to pay ' + money(amount) +
+            '. After completing the UPI payment, enter your UTR, payment date/time and upload the payment screenshot.</p>' +
+            '<img width="220" alt="UPI QR Code" src="' + feeQrObjectUrl + '">';
+    } catch (error) {
+        msg(error.message || 'QR could not be generated. Please try again.');
+    } finally {
+        button.disabled = false;
+        updateFeeSubmitState();
+    }
+}
+
+async function submitPayment() {
+    updateFeeSubmitState();
+    const amount = Number(document.getElementById('payAmount').value);
+    const reference = document.getElementById('utr').value.trim();
+    const paymentDateTime = document.getElementById('paymentDateTime').value;
+    const proof = document.getElementById('proof').files[0];
+
+    if (feeQrGeneratedAmount !== amount) { msg('Please generate the QR Code for this amount first.'); return; }
+    if (!reference) { msg('Please enter UTR / Transaction ID.'); return; }
+    if (!paymentDateTime) { msg('Please enter actual payment date and time.'); return; }
+    if (!proof) { msg('Please upload the payment proof photo.'); return; }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(proof.type)) { msg('Upload JPG, PNG or WEBP payment proof photo only.'); return; }
+    if (proof.size > 5 * 1024 * 1024) { msg('Payment proof photo must be 5 MB or smaller.'); return; }
+
+    const fd = new FormData();
     fd.append('amount', amount);
     fd.append('reference', reference);
     fd.append('payment_datetime', paymentDateTime);
+    fd.append('proof', proof);
 
-    const proof = document.getElementById('proof').files[0];
-
-    if (proof) fd.append('proof', proof);
-
-    const r = await fetch('/api/student/fees/pay', {
-        method: 'POST',
-        body: fd
-    });
-
-    const j = await r.json();
-
-    msg(j.message || j.error);
-
-    if (r.ok) load();
+    const button = document.getElementById('submitFeePaymentButton');
+    button.disabled = true;
+    try {
+        const r = await fetch('/api/student/fees/pay', {method: 'POST', body: fd, credentials: 'same-origin'});
+        const j = await r.json();
+        msg(j.message || j.error || 'Payment submission failed.');
+        if (r.ok) {
+            feeQrGeneratedAmount = null;
+            if (feeQrObjectUrl) URL.revokeObjectURL(feeQrObjectUrl);
+            feeQrObjectUrl = null;
+            load();
+        }
+    } catch (error) {
+        msg(error.message || 'Payment could not be submitted. Please try again.');
+    } finally {
+        updateFeeSubmitState();
+    }
 }
 
 async function downloadStudentResult() {
